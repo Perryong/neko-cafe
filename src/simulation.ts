@@ -1,24 +1,29 @@
 import { distance, FLAP, isWalkable, PERCHES, route, type Perch, type Point } from './layout'
-import { createResident, type Resident } from './residents'
+import { addMoment, adjustAffinity, createResident, type Resident } from './residents'
 
 export type Activity='walking'|'running'|'resting'|'grooming'|'perching'|'jumping'|'petting'|'eating'|'playing'
+  |'socializing'|'staring'|'swatting'|'chasing'
 export type Action='move'|'run'|'steer'|'perch'|'jump'|'pet'|'call'|'ball'|'treat'
 export interface Cat extends Point {
   id:string; name:string; resident:Resident; y:number; heading:number; activity:Activity
   activityTime:number; jumpProgress:number
 }
 type Target=Point & {run?:boolean}
-type Choice='rest'|'groom'|'explore'|'perch'|'play'|'eat'
+type Choice='rest'|'groom'|'explore'|'perch'|'play'|'eat'|'social'
 interface Command { action:Action; point?:Target }
 interface Jump { start:Point & {y:number}; end:Point & {y:number}; duration:number; perch?:Perch }
 interface Mind {
   path:Point[]; timer:number; target?:Perch; sitting?:Perch; jump?:Jump; deferred?:Command
   intent?:'eat'|'play'; pace:number; steer?:Point; last?:Choice
+  meet?:Encounter; perchedAt?:number
 }
+/** One encounter shared by both cats' minds. */
+interface Encounter { a:Cat; b:Cat; phase:'approach'|'groom'|'chase'|'stare'|'swat'; arrived:number }
 export type Population = number | { residents: Resident[]; active: string[] }
 const TICK=1/60, MAX=100
 const starts=[{x:-1.7,z:1.95},{x:1.24,z:-.65},{x:.85,z:2.75},{x:-5.1,z:-1.5},{x:3.8,z:.08}]
 const clamp=(v:number)=>Math.max(0,Math.min(1,v))
+const capital=(s:string)=>s[0].toUpperCase()+s.slice(1)
 
 export function createSimulation(seed=7301, population:Population=5) {
   let state=seed>>>0, remainder=0
@@ -33,7 +38,7 @@ export function createSimulation(seed=7301, population:Population=5) {
   const ball={x:1.64,z:1.78,vx:0,vz:0,active:false}
   const treat={x:0,z:2.35,active:false}
   let foodTime=0, ballOwner=''
-  const sim={cats,residents,ball,treat,time:0,version:0,command,step,admit,leave,reorder,rename}
+  const sim={cats,residents,ball,treat,time:0,version:0,command,step,admit,leave,reorder,rename,meet}
 
   function spawn(r:Resident, at:Point, activity:Activity, sitting?:Perch, heading=random()*6.28) {
     const cat:Cat={id:r.id,name:r.name,resident:r,...at,y:sitting?.landing.y??0,heading,activity,activityTime:0,jumpProgress:0}
@@ -108,6 +113,7 @@ export function createSimulation(seed=7301, population:Population=5) {
       if(!list.includes(c.id) && (list.length>=perch.capacity || list.some(id=>(c.resident.affinity[id]??0)<.3))) return false
     }
     if(m.jump){m.deferred={action,point:p}; return true}
+    if(m.meet) cancelMeet(m.meet)
     if(action==='pet') {
       release(c,m); pose(c,'petting',2.6)
       c.resident.needs.contact=clamp(c.resident.needs.contact-.4)
@@ -116,6 +122,7 @@ export function createSimulation(seed=7301, population:Population=5) {
     if(m.sitting){
       if(perch===m.sitting) {pose(c,'perching',8); return true}
       const seat=m.sitting
+      finishPerch(c,m)
       release(c,m)
       m.deferred=action==='jump'?undefined:{action,point:p}
       beginJump(c,m,{...seat.approach,y:0})
@@ -174,6 +181,7 @@ export function createSimulation(seed=7301, population:Population=5) {
       ['perch',free.length?n.curiosity*(.5+t.lazy)*.8:-1],
       ['play',ball.active&&!ballOwner&&Math.hypot(ball.vx,ball.vz)<.75?n.curiosity*(.5+t.playful):-1],
       ['eat',treat.active?n.hunger*1.5:-1],
+      ['social',n.contact*(.5+t.social)],
     ]
     for(const s of scores) s[1]+=(s[0]===m.last?-.3:0)+.15*random()
     scores.sort((a,b)=>b[1]-a[1])
@@ -185,11 +193,13 @@ export function createSimulation(seed=7301, population:Population=5) {
       if(choice==='explore'&&walk(c,m,randomFloor())) return
       if(choice==='perch'&&apply(c,'perch',free[Math.floor(random()*free.length)].landing)) return
       if(choice==='play'&&walk(c,m,ball)){m.intent='play';ballOwner=c.id;return}
+      if(choice==='social'&&socialTarget(c)&&meet(c.id,socialTarget(c)!.id)) return
       if(choice==='eat'&&walk(c,m,{x:treat.x+(random()-.5)*.9,z:treat.z+.25})){m.intent='eat';return}
     }
     pose(c,'resting',2)
   }
   function arrive(c:Cat,m:Mind) {
+    if(m.meet){advance(c,m.meet);return}
     if(m.target){beginJump(c,m,seatOf(m.target,c),m.target);return}
     const intent=m.intent
     release(c,m)
@@ -238,7 +248,7 @@ export function createSimulation(seed=7301, population:Population=5) {
         c.y=j.start.y+(j.end.y-j.start.y)*t+2*t*(1-t)
         if(progress>=1){
           if(m.sitting && m.sitting!==j.perch) unreserve(m.sitting,c)
-          m.sitting=j.perch; m.target=undefined; m.jump=undefined
+          m.sitting=j.perch; m.target=undefined; m.jump=undefined; m.perchedAt=sim.time
           pose(c,j.perch?'perching':'resting',j.perch?6+random()*7:2)
           const pending=m.deferred; m.deferred=undefined
           if(pending) apply(c,pending.action,pending.point)
@@ -257,7 +267,7 @@ export function createSimulation(seed=7301, population:Population=5) {
         const cell=Math.floor((c.x+6)*2.1)*32+Math.floor((c.z+4.5)*2.1)
         const slow=occupied.has(cell)?.67:1
         occupied.add(cell)
-        const d=TICK*m.pace*(c.activity==='running'?2.75:1.3)*slow
+        const d=TICK*m.pace*(c.activity==='running'||c.activity==='chasing'?2.75:1.3)*slow
         if(gap>.002) {
           const angle=Math.atan2(next.x-c.x,next.z-c.z)-c.heading
           c.heading+=Math.atan2(Math.sin(angle),Math.cos(angle))*.17
@@ -268,7 +278,7 @@ export function createSimulation(seed=7301, population:Population=5) {
         } else {
           c.x+=(next.x-c.x)*d/gap;c.z+=(next.z-c.z)*d/gap
         }
-      } else if(m.timer<=0) decide(c,m)
+      } else if(m.timer<=0) m.meet?advance(c,m.meet):decide(c,m)
     }
   }
   function command(id:string,action:Action,point?:Target) {
@@ -302,6 +312,8 @@ export function createSimulation(seed=7301, population:Population=5) {
     const c=cats.find(c=>c.id===id)
     if(!c || cats.length<=1) return false
     const m=mind(c)
+    if(m.meet) cancelMeet(m.meet)
+    if(m.sitting) finishPerch(c,m)
     release(c,m); unreserve(m.sitting,c); unreserve(m.jump?.perch,c)
     cats.splice(cats.indexOf(c),1); minds.delete(id)
     sim.version++
@@ -319,6 +331,88 @@ export function createSimulation(seed=7301, population:Population=5) {
     r.name=name
     const c=cats.find(c=>c.id===id); if(c) c.name=name
     sim.version++
+  }
+  function note(c:Cat,text:string) {addMoment(c.resident,sim.time,text); sim.version++}
+  /** A rest of 4 s or more on a perch counts toward a favorite spot. */
+  function finishPerch(c:Cat,m:Mind) {
+    const perch=m.sitting
+    if(!perch || m.perchedAt===undefined || sim.time-m.perchedAt<4) return
+    m.perchedAt=undefined
+    const places=c.resident.places, n=places[perch.id]=(places[perch.id]??0)+1
+    note(c,`Napped on ${perch.label}.`)
+    if(n===2) note(c,`${capital(perch.label)} is a favorite spot.`)
+  }
+  const idle=(c:Cat)=>{const m=mind(c);return !m.jump&&!m.sitting&&!m.meet&&!m.path.length&&!m.steer&&
+    (c.activity==='resting'||c.activity==='grooming')}
+  // ponytail: linear scan over cats; bucket by grid cell if 100-cat profiling shows it.
+  function socialTarget(c:Cat) {
+    let best:Cat|undefined, score=-Infinity
+    for(const o of cats){
+      if(o===c || !idle(o) || distance(c,o)>4) continue
+      const s=(c.resident.affinity[o.id]??0)-distance(c,o)*.05
+      if(s>score){score=s;best=o}
+    }
+    return best
+  }
+  /** Cat a walks over to cat b and they hold an encounter. */
+  function meet(aId:string,bId:string):boolean {
+    const a=cats.find(c=>c.id===aId), b=cats.find(c=>c.id===bId)
+    if(!a||!b||a===b) return false
+    const ma=mind(a), mb=mind(b)
+    if(ma.jump||mb.jump||ma.sitting||mb.sitting||ma.meet||mb.meet) return false
+    const gap=distance(a,b)||1, spot={x:b.x+(a.x-b.x)/gap*.55,z:b.z+(a.z-b.z)/gap*.55}
+    if(!walk(a,ma,isWalkable(spot)?spot:b)) return false
+    release(b,mb); pose(b,'resting',60)
+    b.heading=Math.atan2(a.x-b.x,a.z-b.z)
+    ma.meet=mb.meet={a,b,phase:'approach',arrived:0}
+    return true
+  }
+  function face(c:Cat,o:Cat){if(distance(c,o)>.01) c.heading=Math.atan2(o.x-c.x,o.z-c.z)}
+  function advance(c:Cat,e:Encounter) {
+    const {a,b}=e
+    if(e.phase==='approach'){
+      if(c!==a){pose(c,'resting',60);return}
+      face(a,b); face(b,a)
+      const friendly=(a.resident.affinity[b.id]??0)+(a.resident.temperament.social+b.resident.temperament.social)/2>=.5
+      if(!friendly){e.phase='stare'; pose(a,'staring',1.5); pose(b,'staring',1.5); return}
+      const dest=[0,1,2,3,4,5].map(i=>({x:a.x+2*Math.sin(i+random()),z:a.z+2*Math.cos(i+random())})).find(isWalkable)
+      if(random()<.5 || !dest){e.phase='groom'; pose(a,'socializing',3); pose(b,'socializing',3); return}
+      e.phase='chase'
+      for(const [cat,to] of [[a,dest],[b,{x:dest.x+.3,z:dest.z+.3}]] as const){
+        if(walk(cat,mind(cat),isWalkable(to)?to:dest,true)) cat.activity='chasing'
+        else {e.arrived++; pose(cat,'resting',60)}
+      }
+      if(e.arrived>=2) complete(e,true,'Chased')
+      return
+    }
+    if(e.phase==='chase'){if(++e.arrived>=2) complete(e,true,'Chased'); else pose(c,'resting',60); return}
+    if(e.phase==='groom'){complete(e,true,'Groomed');return}
+    if(e.phase==='stare'){e.phase='swat'; pose(a,'swatting',.8); pose(b,'swatting',.8); return}
+    complete(e,false,'Swatted at')
+    walk(a,mind(a),randomFloor())
+  }
+  function complete(e:Encounter,friendly:boolean,verb:string) {
+    const {a,b}=e
+    mind(a).meet=mind(b).meet=undefined
+    pose(a,'resting',1.5); pose(b,'resting',1.5)
+    adjustAffinity(a.resident,b.resident,friendly?.15:-.1)
+    for(const [c,o] of [[a,b],[b,a]]){
+      note(c,`${verb} ${o.name}.`)
+      if(!friendly) continue
+      const r=c.resident
+      r.needs.contact=clamp(r.needs.contact-.4)
+      const n=r.companions[o.id]=(r.companions[o.id]??0)+1
+      if(n===2) note(c,`${o.name} is a favorite companion.`)
+    }
+  }
+  /** Ends an encounter without consequences; the other cat settles down. */
+  function cancelMeet(e:Encounter) {
+    for(const c of [e.a,e.b]){
+      const m=minds.get(c.id)
+      if(!m) continue
+      m.meet=undefined
+      if(!m.jump){release(c,m); pose(c,'resting',1.5)}
+    }
   }
   return sim
 }
