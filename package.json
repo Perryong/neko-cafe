@@ -5,7 +5,8 @@
   "scripts": {
     "test": "vitest run",
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && vite build --mode offline && node scripts/inline.mjs",
+    "build:offline": "tsc --noEmit && vite build --mode offline && node scripts/inline.mjs",
     "preview": "vite preview",
     "test:e2e": "playwright test"
   },
