@@ -74,3 +74,18 @@ test('wide bed holds two friends, not strangers', () => {
   expect(sim.command(b.id, 'perch', sofa.landing)).toBe(true)
   expect(sim.command(c.id, 'perch', sofa.landing)).toBe(false)
 })
+
+test('a newcomer on a wide perch takes the free seat, not the occupied one', () => {
+  const sim = createSimulation(4, 3), [a, b, c] = sim.cats
+  for (const x of [a, b, c]) for (const y of [a, b, c]) if (x !== y) x.resident.affinity[y.id] = .5
+  const sofa = PERCHES.find(p => p.id === 'sofa')!
+  const settle = (cat: typeof a) => { for (let i = 0; i < 400 && cat.activity !== 'perching'; i++) sim.step(.1) }
+  expect(sim.command(a.id, 'perch', sofa.landing)).toBe(true); settle(a)
+  expect(sim.command(b.id, 'perch', sofa.landing)).toBe(true); settle(b)
+  expect(a.activity).toBe('perching'); expect(b.activity).toBe('perching')
+  sim.command(a.id, 'jump')
+  for (let i = 0; i < 20; i++) sim.step(.1)
+  expect(sim.command(c.id, 'perch', sofa.landing)).toBe(true); settle(c)
+  expect(c.activity).toBe('perching')
+  expect(Math.abs(c.x - b.x)).toBeGreaterThan(.3)
+})

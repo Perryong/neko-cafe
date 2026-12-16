@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { loadSave, writeSave, SAVE_KEY, type SaveData } from '../src/save'
+import { loadSave, writeSave, SAVE_KEY, BACKUP_KEY, type SaveData } from '../src/save'
 import { addMoment, createResident } from '../src/residents'
 
 function memory(): Storage {
@@ -74,4 +74,15 @@ test('unavailable storage', () => {
   const full = { ...memory(), setItem: () => { throw new Error('quota') } } as Storage
   expect(writeSave(full, sample())).toBe(false)
   expect(writeSave(null, sample())).toBe(false)
+})
+
+test('an unreadable or newer save is backed up before anything overwrites it', () => {
+  const s = memory()
+  s.setItem(SAVE_KEY, '{nope')
+  expect(loadSave(s).status).toBe('recovered')
+  expect(s.getItem(BACKUP_KEY)).toBe('{nope')
+  const newer = JSON.stringify({ ...sample(), version: 2 })
+  s.setItem(SAVE_KEY, newer)
+  loadSave(s)
+  expect(s.getItem(BACKUP_KEY)).toBe(newer)
 })

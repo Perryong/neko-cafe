@@ -2,6 +2,8 @@ import { COATS, type Resident } from './residents'
 
 export const SAVE_KEY = 'neko-cafe/save'
 export const SAVE_VERSION = 1
+/** The raw text of any save that needed repair, kept before it can be overwritten. */
+export const BACKUP_KEY = 'neko-cafe/save-backup'
 export interface Settings { speed: 1 | 0.5 | 0.25; reduced: boolean }
 export interface SaveData { version: 1; active: string[]; residents: Resident[]; settings: Settings }
 export type SaveStatus = 'fresh' | 'ok' | 'recovered' | 'unavailable'
@@ -22,6 +24,14 @@ export function writeSave(storage: Storage | null, data: SaveData): boolean {
 /** Reads the save, repairing what it can. Any repair makes the status 'recovered'. */
 export function loadSave(storage: Storage | null): { data?: SaveData; status: SaveStatus } {
   if (!storage) return { status: 'unavailable' }
+  const result = read(storage)
+  if (result.status === 'recovered') {
+    try { storage.setItem(BACKUP_KEY, storage.getItem(SAVE_KEY) ?? '') } catch { /* nothing more we can do */ }
+  }
+  return result
+}
+
+function read(storage: Storage): { data?: SaveData; status: SaveStatus } {
   let raw: any
   try {
     const text = storage.getItem(SAVE_KEY)

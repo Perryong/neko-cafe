@@ -88,7 +88,9 @@ function warn(text: string, dismissible: boolean) {
 }
 const unavailable = 'Saving is unavailable — progress lasts until you close this tab.';
 if (!dev && loaded.status === 'unavailable') warn(unavailable, false);
-if (loaded.status === 'recovered') warn("Some saved data couldn't be read and was repaired.", true);
+if (loaded.status === 'recovered') warn(loaded.data
+  ? "Some saved data couldn't be read and was repaired. The original was kept as a backup."
+  : "Your saved café couldn't be read, so a fresh one was started. The old save was kept as a backup.", true);
 let savedVersion = -1, lastSave = 0;
 function persist() {
   if (dev || !storage) return;

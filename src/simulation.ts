@@ -36,6 +36,8 @@ export function createSimulation(seed=7301, population:Population=5) {
   }
   const residents:Resident[]=[], cats:Cat[]=[], minds=new Map<string,Mind>()
   const reservations=new Map<string,string[]>()
+  // Fixed seat per reservation, keyed `${perchId}:${catId}`; a newcomer takes the free seat.
+  const seats=new Map<string,number>()
   const toy=(id:string,kind:Toy['kind'],x:number,z:number,active:boolean):Toy=>({id,kind,x,z,vx:0,vz:0,active,home:{x,z}})
   const ball=toy('ball','ball',1.64,1.78,false)
   const toys=[ball,toy('fish','plush',-2.6,3.4,true),toy('mouse','plush',4.3,2.8,true),toy('lure','lure',0,3.6,false)]
@@ -48,7 +50,7 @@ export function createSimulation(seed=7301, population:Population=5) {
   function spawn(r:Resident, at:Point, activity:Activity, sitting?:Perch, heading=random()*6.28) {
     const cat:Cat={id:r.id,name:r.name,resident:r,...at,y:sitting?.landing.y??0,heading,activity,activityTime:0,jumpProgress:0}
     minds.set(cat.id,{path:[],timer:3+random()*6,sitting,pace:.77+random()*.22})
-    if(sitting) reservations.set(sitting.id,[cat.id])
+    if(sitting){reservations.set(sitting.id,[cat.id]); seats.set(`${sitting.id}:${cat.id}`,0)}
     cats.push(cat)
     return cat
   }
@@ -70,7 +72,7 @@ export function createSimulation(seed=7301, population:Population=5) {
 
   const mind=(c:Cat)=>minds.get(c.id)!
   const seatOf=(perch:Perch,c:Cat)=>{
-    const slot=(reservations.get(perch.id)??[]).indexOf(c.id)
+    const slot=seats.get(`${perch.id}:${c.id}`)??0
     return {...perch.landing,x:perch.landing.x+(slot>0?.35:0)}
   }
   function reserve(perch:Perch,c:Cat) {
@@ -78,11 +80,14 @@ export function createSimulation(seed=7301, population:Population=5) {
     if(list.includes(c.id)) return true
     if(list.length>=perch.capacity) return false
     if(list.some(id=>(c.resident.affinity[id]??0)<.3)) return false
+    const slot=[0,1].find(s=>!list.some(id=>seats.get(`${perch.id}:${id}`)===s))!
+    seats.set(`${perch.id}:${c.id}`,slot)
     reservations.set(perch.id,[...list,c.id])
     return true
   }
   function unreserve(perch:Perch|undefined,c:Cat) {
     if(!perch) return
+    seats.delete(`${perch.id}:${c.id}`)
     const list=(reservations.get(perch.id)??[]).filter(id=>id!==c.id)
     list.length?reservations.set(perch.id,list):reservations.delete(perch.id)
   }
