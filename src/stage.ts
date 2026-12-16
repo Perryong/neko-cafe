@@ -181,6 +181,9 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
     },
     overview,setReduced(value:boolean){reduced=value;},
     advanceClock(dt:number){simClock+=dt;},
+    /** Fraction (0–1) of the canvas where a floor point appears. */
+    toScreen(x:number,z:number){const v=new THREE.Vector3(x,0,z).project(camera);return {x:v.x/2+.5,y:.5-v.y/2};},
+    visible(){return sim.cats.filter(c=>{const v=new THREE.Vector3(c.x,c.y+.4,c.z).project(camera);return Math.abs(v.x)<=1&&Math.abs(v.y)<=1;}).length;},
     stats(){return {cats:sim.cats.length,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};}
   };
 }
