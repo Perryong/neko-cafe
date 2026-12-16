@@ -1,22 +1,26 @@
-import { distance, FLAP, isWalkable, PERCHES, route, type Perch, type Point } from './layout'
+import { distance, FLAP, HIDE_SPOT, isWalkable, PERCHES, route, WINDOW_SPOT, type Perch, type Point } from './layout'
+import { createEnvironment, type EnvSettings } from './environment'
 import { addMoment, adjustAffinity, createResident, favorites, type Resident } from './residents'
 
 export type Activity='walking'|'running'|'resting'|'grooming'|'perching'|'jumping'|'petting'|'eating'|'playing'
   |'socializing'|'staring'|'swatting'|'chasing'|'carrying'|'tugging'
+  |'sunbathing'|'watching'|'hiding'|'scratching'|'boxed'|'litter'|'drinking'|'stretching'|'kneading'
 export type Action='move'|'run'|'steer'|'perch'|'jump'|'pet'|'call'|'ball'|'treat'|'toy'|'lure'
 export interface Toy { id:string; kind:'ball'|'plush'|'lure'; x:number; z:number; vx:number; vz:number; active:boolean; holder?:string; home:Point }
 export interface Cat extends Point {
   id:string; name:string; resident:Resident; y:number; heading:number; activity:Activity
-  activityTime:number; jumpProgress:number
+  activityTime:number; jumpProgress:number; variant:0|1|2
 }
 type Target=Point & {run?:boolean}
-type Choice='rest'|'groom'|'explore'|'perch'|'play'|'eat'|'social'
+type Choice='rest'|'groom'|'explore'|'perch'|'play'|'eat'|'social'|'sunbathe'|'watch'|'zoomies'
 interface Command { action:Action; point?:Target }
 interface Jump { start:Point & {y:number}; end:Point & {y:number}; duration:number; perch?:Perch }
 interface Mind {
   path:Point[]; timer:number; target?:Perch; sitting?:Perch; jump?:Jump; deferred?:Command
   intent?:'eat'|'play'|'toy'|'carry'|'lure'; toy?:Toy; tug?:{toy:Toy; other:Cat}; tries?:number; pace:number; steer?:Point; last?:Choice
   meet?:Encounter; perchedAt?:number
+  /** Walk somewhere, then hold this activity for a while. */
+  goal?:{activity:Activity; duration:number}
 }
 /** One encounter shared by both cats' minds. */
 interface Encounter { a:Cat; b:Cat; phase:'approach'|'groom'|'chase'|'stare'|'swat'; arrived:number }
@@ -26,7 +30,7 @@ const starts=[{x:-1.7,z:1.95},{x:1.24,z:-.65},{x:.85,z:2.75},{x:-5.1,z:-1.5},{x:
 const clamp=(v:number)=>Math.max(0,Math.min(1,v))
 const capital=(s:string)=>s[0].toUpperCase()+s.slice(1)
 
-export function createSimulation(seed=7301, population:Population=5) {
+export function createSimulation(seed=7301, population:Population=5, envSettings:Partial<EnvSettings>={}) {
   let state=seed>>>0, remainder=0
   const random=()=>{ state=(Math.imul(1664525,state)+1013904223)>>>0; return state/4294967296 }
   function randomFloor():Point {
@@ -45,10 +49,13 @@ export function createSimulation(seed=7301, population:Population=5) {
   let lureTime=0, lureCenter:Point={x:0,z:0}
   const treat={x:0,z:2.35,active:false}
   let foodTime=0, ballOwner=''
-  const sim={cats,residents,ball,toys,treat,time:0,version:0,command,step,admit,leave,reorder,rename,meet,tidy,available}
+  // Without settings the room sits in a neutral, fixed daytime so runs are repeatable.
+  const env=createEnvironment(seed,{time:'manual',hour:10,weather:'cloudy',lights:true,...envSettings})
+  let thunderSeen=0
+  const sim={env,cats,residents,ball,toys,treat,time:0,version:0,command,step,admit,leave,reorder,rename,meet,tidy,available}
 
   function spawn(r:Resident, at:Point, activity:Activity, sitting?:Perch, heading=random()*6.28) {
-    const cat:Cat={id:r.id,name:r.name,resident:r,...at,y:sitting?.landing.y??0,heading,activity,activityTime:0,jumpProgress:0}
+    const cat:Cat={id:r.id,name:r.name,resident:r,...at,y:sitting?.landing.y??0,heading,activity,activityTime:0,jumpProgress:0,variant:0}
     minds.set(cat.id,{path:[],timer:3+random()*6,sitting,pace:.77+random()*.22})
     if(sitting){reservations.set(sitting.id,[cat.id]); seats.set(`${sitting.id}:${cat.id}`,0)}
     cats.push(cat)
@@ -93,11 +100,12 @@ export function createSimulation(seed=7301, population:Population=5) {
   }
   function pose(c:Cat, activity:Activity, duration:number) {
     c.activity=activity; c.activityTime=0
+    if(activity==='resting') c.variant=Math.floor(random()*3) as 0|1|2
     mind(c).timer=duration
   }
   function release(c:Cat,m:Mind) {
     if(m.target && m.target!==m.sitting) unreserve(m.target,c)
-    m.target=undefined; m.path=[]; m.intent=undefined; m.steer=undefined
+    m.target=undefined; m.path=[]; m.intent=undefined; m.steer=undefined; m.goal=undefined
     if(ballOwner===c.id) ballOwner=''
     m.toy=undefined; m.tries=0
     if(m.tug) endTug(m.tug.toy)
@@ -205,6 +213,7 @@ export function createSimulation(seed=7301, population:Population=5) {
     if(fav && fav.active && !fav.holder && c.activity==='resting' && fetch(c,m,fav)) return
     const {needs:n,temperament:t}=c.resident
     const free=PERCHES.filter(p=>!(reservations.get(p.id)?.length))
+    const patch=env.sunPatch(), wet=env.weather==='rainy'||env.weather==='stormy'
     const scores:[Choice,number][]=[
       ['rest',n.fatigue*(.5+t.lazy)],
       ['groom',.25],
@@ -213,6 +222,9 @@ export function createSimulation(seed=7301, population:Population=5) {
       ['play',ball.active&&!ballOwner&&Math.hypot(ball.vx,ball.vz)<.75?n.curiosity*(.5+t.playful):-1],
       ['eat',treat.active?n.hunger*1.5:-1],
       ['social',n.contact*(.5+t.social)],
+      ['sunbathe',patch?.35+n.fatigue*.6:-1],
+      ['watch',wet?n.curiosity*.9:-1],
+      ['zoomies',env.dark()?n.curiosity*.6:-1],
     ]
     for(const s of scores) s[1]+=(s[0]===m.last?-.3:0)+.15*random()
     scores.sort((a,b)=>b[1]-a[1])
@@ -225,12 +237,19 @@ export function createSimulation(seed=7301, population:Population=5) {
       if(choice==='perch'&&apply(c,'perch',free[Math.floor(random()*free.length)].landing)) return
       if(choice==='play'&&walk(c,m,ball)){m.intent='play';ballOwner=c.id;return}
       if(choice==='social'&&socialTarget(c)&&meet(c.id,socialTarget(c)!.id)) return
+      if(choice==='sunbathe'&&patch){
+        const a=random()*6.28, d=random()*patch.radius*.6, spot={x:patch.x+Math.sin(a)*d,z:patch.z+Math.cos(a)*d}
+        if(goTo(c,m,isWalkable(spot)?spot:patch,'sunbathing',6+random()*6)) return
+      }
+      if(choice==='watch'&&goTo(c,m,WINDOW_SPOT,'watching',5+random()*5)) return
+      if(choice==='zoomies'&&walk(c,m,farFloor(c),true)) return
       if(choice==='eat'&&walk(c,m,{x:treat.x+(random()-.5)*.9,z:treat.z+.25})){m.intent='eat';return}
     }
     pose(c,'resting',2)
   }
   function arrive(c:Cat,m:Mind) {
     if(m.meet){advance(c,m.meet);return}
+    if(m.goal){const g=m.goal; m.goal=undefined; pose(c,g.activity,g.duration); return}
     if(m.intent==='toy'&&m.toy){reachToy(c,m,m.toy);return}
     if(m.intent==='carry'&&m.toy){
       const t=m.toy
@@ -271,8 +290,33 @@ export function createSimulation(seed=7301, population:Population=5) {
     n.fatigue=clamp(n.fatigue+TICK*(a==='resting'||a==='perching'?-.03:.003))
     n.curiosity=clamp(n.curiosity+TICK*(a==='walking'||a==='running'||a==='playing'?-.02:.003))
   }
+  /** Walk to a spot and then hold an activity there. */
+  function goTo(c:Cat,m:Mind,spot:Point,activity:Activity,duration:number,fast=false) {
+    if(!walk(c,m,spot,fast)) return false
+    m.goal={activity,duration}
+    return true
+  }
+  /** Weather behaviors end as soon as their condition is gone. */
+  function stillValid(c:Cat) {
+    const a=c.activity, m=mind(c), wet=env.weather==='rainy'||env.weather==='stormy'
+    const target=m.goal?.activity
+    if((a==='sunbathing'||target==='sunbathing') && !env.sunPatch()) return false
+    if((a==='watching'||target==='watching') && !wet) return false
+    return true
+  }
+  function hideFromThunder() {
+    for(const c of cats){
+      const m=mind(c)
+      if(m.jump||m.meet||m.tug) continue
+      if(random()>=.35+.4*(1-c.resident.temperament.social)) continue
+      if(m.sitting){pose(c,'hiding',6);continue}
+      if(!goTo(c,m,HIDE_SPOT,'hiding',6,true)) pose(c,'hiding',6)
+    }
+  }
   function tick() {
     sim.time+=TICK
+    env.step(TICK)
+    if(env.thunder!==thunderSeen){thunderSeen=env.thunder; hideFromThunder()}
     if(treat.active && (foodTime-=TICK)<=0) treat.active=false
     if(ball.active){
       const x=ball.x+ball.vx*TICK,z=ball.z+ball.vz*TICK
@@ -294,6 +338,7 @@ export function createSimulation(seed=7301, population:Population=5) {
       const m=mind(c)
       c.activityTime+=TICK; m.timer-=TICK
       drift(c)
+      if(!m.jump && !stillValid(c)){release(c,m); pose(c,'resting',1.5)}
       if(m.jump){
         const j=m.jump, progress=Math.min(1,c.activityTime/j.duration)
         const t=Math.min(1,Math.max(0,(progress-.14)/.70))
@@ -321,7 +366,8 @@ export function createSimulation(seed=7301, population:Population=5) {
         const cell=Math.floor((c.x+6)*2.1)*32+Math.floor((c.z+4.5)*2.1)
         const slow=occupied.has(cell)?.67:1
         occupied.add(cell)
-        const d=TICK*m.pace*(c.activity==='running'||c.activity==='chasing'?2.75:1.3)*slow
+        const creep=env.dark()&&c.activity==='walking'?.7:1
+        const d=TICK*m.pace*(c.activity==='running'||c.activity==='chasing'?2.75:1.3)*slow*creep
         if(gap>.002) {
           const angle=Math.atan2(next.x-c.x,next.z-c.z)-c.heading
           c.heading+=Math.atan2(Math.sin(angle),Math.cos(angle))*.17
