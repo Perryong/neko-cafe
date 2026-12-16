@@ -54,3 +54,33 @@ test('tapping the floor sends the selected cat there', async ({page}) => {
     page.locator('canvas').click({position: {x: p.x * box.width, y: p.y * box.height}}));
   await expect(page.getByRole('status')).toContainText('wanders over');
 });
+
+test('steering keys while paused leave the world untouched', async ({page}) => {
+  await page.getByRole('option', {name: 'Olive'}).click();
+  await page.getByRole('button', {name: 'Pause'}).click();
+  const before = await cats(page);
+  await page.locator('canvas').focus();
+  await page.keyboard.down('ArrowUp'); await page.waitForTimeout(300); await page.keyboard.up('ArrowUp');
+  expect(await cats(page)).toEqual(before);
+});
+
+test('selecting while paused shows the cat\'s real activity', async ({page}) => {
+  await page.getByRole('button', {name: 'Pause'}).click();
+  await page.getByRole('option', {name: 'Olive'}).click();
+  await expect(page.locator('#doing')).toHaveText('Perched');
+});
+
+test('run, jump, follow keys and slow time are reachable', async ({page}) => {
+  await page.getByRole('option', {name: 'Mochi'}).click();
+  await page.getByRole('button', {name: 'Run'}).click();
+  await expect(page.getByRole('status')).toContainText('dashes');
+  await page.locator('canvas').focus();
+  await page.keyboard.press('KeyV');
+  expect((await state(page)).following).toBe(true);
+  await page.keyboard.press('KeyJ');
+  await expect(page.getByRole('status')).toContainText('hops');
+  await page.getByRole('button', {name: /Speed/}).click();
+  expect((await state(page)).speed).toBe(.5);
+  await page.getByRole('button', {name: /Speed/}).click();
+  expect((await state(page)).speed).toBe(.25);
+});

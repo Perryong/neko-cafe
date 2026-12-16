@@ -18,7 +18,7 @@ const activityText: Record<string, string> = {
 };
 const actions: [Action | 'follow', string, string][] = [
   ['pet', 'hand-heart', 'Pet'], ['treat', 'cookie', 'Treat'], ['ball', 'circle-dot', 'Ball'],
-  ['call', 'megaphone', 'Call'], ['perch', 'sofa', 'Perch'], ['jump', 'arrow-up-from-line', 'Hop down'],
+  ['call', 'megaphone', 'Call'], ['run', 'rabbit', 'Run'], ['perch', 'sofa', 'Perch'], ['jump', 'arrow-up-from-line', 'Hop down'],
   ['follow', 'focus', 'Follow'],
 ];
 
@@ -27,6 +27,7 @@ app.innerHTML = `
   <h1>${icon('coffee')} Neko Café</h1>
   <div class="time">
     <button id="pause" aria-pressed="false">${icon('pause')}<span>Pause</span></button>
+    <button id="speed" aria-label="Speed 1×">${icon('footprints')}<span>1×</span></button>
     <button id="overview">${icon('rotate-ccw')}<span>Reset view</span></button>
     <label class="toggle"><input id="reduced" type="checkbox"> Calm camera</label>
   </div>
@@ -44,12 +45,12 @@ app.innerHTML = `
       `<button data-action="${a}"${a === 'follow' ? ' aria-pressed="false"' : ''}>${icon(i)}<span>${l}</span></button>`).join('')}</div>
     <p id="feedback" role="status" aria-live="polite"></p>
   </section>
-  <p id="help" class="help">Tap a cat to select it · tap the floor to send it there · tap furniture to send it up · drag to orbit, pinch or scroll to zoom · drag the ball to throw it · arrow keys/WASD steer, Shift runs.</p>
+  <p id="help" class="help">Tap a cat to select it · tap the floor to send it there · tap furniture to send it up · drag to orbit, pinch or scroll to zoom · drag the ball to throw it · arrow keys/WASD steer, Shift runs · J hops down · V follows · Space pauses.</p>
 </aside>`;
 
 const $ = <T extends HTMLElement>(s: string) => app.querySelector<T>(s)!;
 const roster = $('.roster'), feedback = $('#feedback'), marker = $('.cat-marker');
-let selected = sim.cats[0].id, paused = false, following = false;
+let selected = sim.cats[0].id, paused = false, following = false, speed = 1;
 const current = () => sim.cats.find(c => c.id === selected)!;
 const say = (text: string) => { feedback.textContent = text; };
 
@@ -68,6 +69,7 @@ function select(id: string) {
   marker.textContent = c.name;
   $('.who img').setAttribute('src', portrait(c.coat));
   $('#name').textContent = c.name;
+  $('#doing').textContent = activityText[c.activity];
   for (const b of roster.querySelectorAll<HTMLButtonElement>('[data-id]'))
     b.setAttribute('aria-selected', String(b.dataset.id === id));
   say('');
@@ -75,7 +77,7 @@ function select(id: string) {
 
 function command(action: Action, point?: Point & {run?: boolean}) {
   const c = current();
-  if (paused && action !== 'steer') return say('Resume time to give commands.');
+  if (paused) return action === 'steer' ? undefined : say('Resume time to give commands.');
   if (action === 'perch' && !point) {
     // Nearest perch nobody else is using; the sim enforces the reservation.
     point = [...PERCHES].sort((a, b) => Math.hypot(a.landing.x - c.x, a.landing.z - c.z) - Math.hypot(b.landing.x - c.x, b.landing.z - c.z))
@@ -85,7 +87,7 @@ function command(action: Action, point?: Point & {run?: boolean}) {
   const ok = sim.command(c.id, action, point);
   const lines: Partial<Record<Action, string>> = {
     pet: `${c.name} leans into your hand.`, treat: `A dish of biscuits for ${c.name}.`,
-    ball: `${c.name} eyes the ball.`, call: `${c.name} trots over.`, jump: `${c.name} hops down.`,
+    ball: `${c.name} eyes the ball.`, call: `${c.name} trots over.`, run: `${c.name} dashes off.`, jump: `${c.name} hops down.`,
     move: `${c.name} wanders over.`, perch: `${c.name} sizes up the jump.`,
   };
   if (action !== 'steer') say(ok ? lines[action] ?? '' : action === 'perch'
@@ -96,17 +98,17 @@ app.querySelector('.actions')!.addEventListener('click', e => {
   const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-action]');
   if (!b) return;
   const a = b.dataset.action as Action | 'follow';
-  if (a === 'follow') {
-    following = !following;
-    b.setAttribute('aria-pressed', String(following));
-    stage.follow(following);
-    return;
-  }
-  command(a);
+  a === 'follow' ? toggleFollow() : command(a);
 });
 
+function toggleFollow(on = !following) {
+  following = on;
+  $('[data-action="follow"]').setAttribute('aria-pressed', String(on));
+  stage.follow(on);
+}
+
 const stage = createStage($('.stage'), sim, {
-  select,
+  select: id => id === selected ? toggleFollow(true) : select(id),
   move: (point, perch) => command(perch ? 'perch' : 'move', point),
   ball: p => {
     if (paused) return;
@@ -119,8 +121,8 @@ const stage = createStage($('.stage'), sim, {
   steer: (dx, dz, run) => command('steer', {x: dx, z: dz, run}),
   tick: dt => {
     if (paused) return;
-    sim.step(dt);
-    stage.advanceClock(dt);
+    sim.step(dt * speed);
+    stage.advanceClock(dt * speed);
     $('#doing').textContent = activityText[current().activity];
   },
 });
@@ -137,16 +139,24 @@ window.addEventListener('keydown', e => {
   if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement)) {
     e.preventDefault(); setPaused(!paused);
   }
+  if (e.target instanceof HTMLInputElement || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.code === 'KeyJ') command('jump');
+  if (e.code === 'KeyV') toggleFollow();
 });
 $('#overview').addEventListener('click', () => {
-  following = false;
-  $('[data-action="follow"]').setAttribute('aria-pressed', 'false');
-  stage.overview();
+  toggleFollow(false);
 });
 const reduced = $<HTMLInputElement>('#reduced');
+const speedButton = $<HTMLButtonElement>('#speed');
+speedButton.addEventListener('click', () => {
+  speed = speed === 1 ? .5 : speed === .5 ? .25 : 1;
+  const label = speed === 1 ? '1×' : speed === .5 ? '½×' : '¼×';
+  speedButton.setAttribute('aria-label', `Speed ${label}`);
+  speedButton.querySelector('span')!.textContent = label;
+});
 reduced.checked = matchMedia('(prefers-reduced-motion: reduce)').matches;
 reduced.addEventListener('change', () => stage.setReduced(reduced.checked));
 
 select(selected);
 // Test/benchmark hook.
-Object.assign(window, {neko: {sim, stage, state: () => ({paused, following, selected})}});
+Object.assign(window, {neko: {sim, stage, state: () => ({paused, following, selected, speed})}});

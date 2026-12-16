@@ -123,7 +123,9 @@ export function createSimulation(seed=7301,count=5) {
       }
       return true
     }
-    const next=p??(action==='call'?{x:0,z:2.45}:{x:c.x+1.8*Math.sin(c.heading),z:c.z+1.8*Math.cos(c.heading)})
+    // Without a target, head forward; if a wall is in the way, try turning around.
+    const ahead=[1.8,1.2,.6,-1.2].map(d=>({x:c.x+d*Math.sin(c.heading),z:c.z+d*Math.cos(c.heading)}))
+    const next=p??(action==='call'?{x:0,z:2.45}:ahead.find(isWalkable)??ahead[0])
     return walk(c,m,next,action==='run' || action==='call')
   }
   function decide(c:Cat,m:Mind) {

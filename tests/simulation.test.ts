@@ -61,3 +61,9 @@ test('fixed ticks give identical results under different frame schedules', () =>
   for(let i=0;i<100;i++) b.step(.1)
   expect(a.cats).toEqual(b.cats)
 })
+
+test('a run with no target still succeeds when the cat faces a wall', () => {
+  const sim=createSimulation(3,1), cat=sim.cats[0]
+  Object.assign(cat,{x:0,z:4.0,heading:0})
+  expect(sim.command(cat.id,'run')).toBe(true)
+})
