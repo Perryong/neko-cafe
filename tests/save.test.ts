@@ -1,0 +1,77 @@
+import { expect, test } from 'vitest'
+import { loadSave, writeSave, SAVE_KEY, type SaveData } from '../src/save'
+import { addMoment, createResident } from '../src/residents'
+
+function memory(): Storage {
+  const m = new Map<string, string>()
+  return {
+    get length() { return m.size }, clear: () => m.clear(), key: i => [...m.keys()][i] ?? null,
+    getItem: k => m.get(k) ?? null, setItem: (k, v) => void m.set(k, String(v)), removeItem: k => void m.delete(k),
+  }
+}
+function sample(): SaveData {
+  const taken = new Set<string>()
+  const residents = [0, 1, 2, 3, 4].map(i => { const r = createResident(3, i, taken); taken.add(r.id); return r })
+  residents[0].affinity[residents[1].id] = .4
+  addMoment(residents[0], 12, 'Groomed Sesame.')
+  return { version: 1, active: residents.map(r => r.id), residents, settings: { speed: 1, reduced: false } }
+}
+
+test('round trip', () => {
+  const s = memory(), data = sample()
+  expect(writeSave(s, data)).toBe(true)
+  const loaded = loadSave(s)
+  expect(loaded.status).toBe('ok')
+  expect(loaded.data).toEqual(data)
+})
+
+test('fresh when nothing saved', () => {
+  expect(loadSave(memory())).toEqual({ status: 'fresh' })
+})
+
+test('recovers from corrupt and partial saves', () => {
+  const s = memory()
+  s.setItem(SAVE_KEY, '{nope')
+  expect(loadSave(s)).toEqual({ status: 'recovered' })
+  const data = sample() as any
+  delete data.residents[0].name
+  data.residents[1].needs.hunger = 7
+  data.residents[1].affinity = { ghost: .5 }
+  data.residents = data.residents.slice(0, 2)
+  data.active = ['ghost']
+  s.setItem(SAVE_KEY, JSON.stringify(data))
+  const loaded = loadSave(s)
+  expect(loaded.status).toBe('recovered')
+  expect(loaded.data!.residents).toHaveLength(1)
+  expect(loaded.data!.residents[0].needs.hunger).toBe(1)
+  expect(loaded.data!.residents[0].affinity).toEqual({})
+  expect(loaded.data!.active).toEqual([loaded.data!.residents[0].id])
+})
+
+test('bad appearance and settings fall back to defaults', () => {
+  const s = memory(), data = sample() as any
+  data.residents[0].appearance = { coat: 'plaid', collar: 'red', size: 9 }
+  data.residents[0].journal = Array.from({ length: 9 }, (_, i) => ({ time: i, text: 'm' + i }))
+  data.settings = { speed: 3 }
+  s.setItem(SAVE_KEY, JSON.stringify(data))
+  const loaded = loadSave(s).data!
+  expect(loaded.residents[0].appearance).toEqual({ coat: 'ginger', collar: '#c9773a', size: 1.15 })
+  expect(loaded.residents[0].journal).toHaveLength(6)
+  expect(loaded.settings).toEqual({ speed: 1, reduced: false })
+})
+
+test('future version is read best-effort', () => {
+  const s = memory(), data = sample() as any
+  data.version = 2
+  s.setItem(SAVE_KEY, JSON.stringify(data))
+  const loaded = loadSave(s)
+  expect(loaded.status).toBe('recovered')
+  expect(loaded.data!.residents).toHaveLength(5)
+})
+
+test('unavailable storage', () => {
+  expect(loadSave(null).status).toBe('unavailable')
+  const full = { ...memory(), setItem: () => { throw new Error('quota') } } as Storage
+  expect(writeSave(full, sample())).toBe(false)
+  expect(writeSave(null, sample())).toBe(false)
+})

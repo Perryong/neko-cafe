@@ -1,0 +1,80 @@
+import { COATS, type Resident } from './residents'
+
+export const SAVE_KEY = 'neko-cafe/save'
+export const SAVE_VERSION = 1
+export interface Settings { speed: 1 | 0.5 | 0.25; reduced: boolean }
+export interface SaveData { version: 1; active: string[]; residents: Resident[]; settings: Settings }
+export type SaveStatus = 'fresh' | 'ok' | 'recovered' | 'unavailable'
+
+export function openStorage(): Storage | null {
+  try {
+    const s = window.localStorage, probe = SAVE_KEY + '/probe'
+    s.setItem(probe, '1'); s.removeItem(probe)
+    return s
+  } catch { return null }
+}
+
+export function writeSave(storage: Storage | null, data: SaveData): boolean {
+  if (!storage) return false
+  try { storage.setItem(SAVE_KEY, JSON.stringify(data)); return true } catch { return false }
+}
+
+/** Reads the save, repairing what it can. Any repair makes the status 'recovered'. */
+export function loadSave(storage: Storage | null): { data?: SaveData; status: SaveStatus } {
+  if (!storage) return { status: 'unavailable' }
+  let raw: any
+  try {
+    const text = storage.getItem(SAVE_KEY)
+    if (text === null) return { status: 'fresh' }
+    raw = JSON.parse(text)
+  } catch { return { status: 'recovered' } }
+  let repaired = raw?.version !== SAVE_VERSION
+  const fix = <T>(value: T, fixed: T) => { if (!Object.is(value, fixed)) repaired = true; return fixed }
+  const unit = (v: unknown, lo = 0, hi = 1, fallback = (lo + hi) / 2): number =>
+    fix<unknown>(v, typeof v === "number" && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : fallback) as number
+  const counts = (v: any) => {
+    const out: Record<string, number> = {}
+    for (const [k, n] of Object.entries(v && typeof v === 'object' ? v : fix(v, {})))
+      if (typeof n === 'number' && n > 0) out[k] = Math.floor(n); else repaired = true
+    return out
+  }
+  const residents: Resident[] = []
+  for (const r of Array.isArray(raw?.residents) ? raw.residents : fix(raw?.residents, [])) {
+    if (typeof r?.id !== 'string' || typeof r?.name !== 'string' || !r.name.trim() || residents.some(o => o.id === r.id)) {
+      repaired = true; continue
+    }
+    const a = r.appearance ?? {}, t = r.temperament ?? {}, n = r.needs ?? {}
+    const journal = (Array.isArray(r.journal) ? r.journal : fix(r.journal, []))
+      .filter((m: any) => typeof m?.text === 'string' && typeof m?.time === 'number' || (repaired = true, false))
+    if (journal.length > 6) repaired = true
+    residents.push({
+      id: r.id, name: r.name.slice(0, 20),
+      appearance: {
+        coat: fix(a.coat, COATS.includes(a.coat) ? a.coat : 'ginger'),
+        collar: fix(a.collar, /^#[0-9a-f]{6}$/i.test(a.collar) ? a.collar : '#c9773a'),
+        size: unit(a.size, .85, 1.15, 1),
+      },
+      paw: fix(r.paw, r.paw === 'left' ? 'left' : 'right'),
+      temperament: { playful: unit(t.playful), social: unit(t.social), lazy: unit(t.lazy) },
+      needs: { hunger: unit(n.hunger), fatigue: unit(n.fatigue), contact: unit(n.contact), curiosity: unit(n.curiosity) },
+      affinity: Object.fromEntries(Object.entries(r.affinity && typeof r.affinity === 'object' ? r.affinity : fix(r.affinity, {}))
+        .map(([k, v]) => [k, unit(v, -1, 1, 0)])),
+      journal: journal.slice(-6).map((m: any) => ({ time: m.time, text: m.text })),
+      places: counts(r.places), companions: counts(r.companions), toys: counts(r.toys),
+    })
+  }
+  if (!residents.length) return { status: 'recovered' }
+  const ids = new Set(residents.map(r => r.id))
+  for (const r of residents) for (const k of Object.keys(r.affinity)) if (!ids.has(k)) { delete r.affinity[k]; repaired = true }
+  for (const r of residents) for (const k of Object.keys(r.companions)) if (!ids.has(k)) { delete r.companions[k]; repaired = true }
+  const listed: unknown[] = Array.isArray(raw.active) ? raw.active : fix(raw.active, [])
+  let active = [...new Set(listed.filter((id): id is string => typeof id === 'string' && ids.has(id)))].slice(0, 100)
+  if (active.length !== listed.length) repaired = true
+  if (!active.length) active = [residents[0].id]
+  const s = raw.settings ?? {}
+  const settings: Settings = {
+    speed: fix(s.speed, [1, .5, .25].includes(s.speed) ? s.speed : 1),
+    reduced: fix(s.reduced, s.reduced === true),
+  }
+  return { data: { version: 1, active, residents, settings }, status: repaired ? 'recovered' : 'ok' }
+}
