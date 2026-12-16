@@ -30,6 +30,8 @@ export type Population = number | { residents: Resident[]; active: string[]; tor
 const TICK=1/60, MAX=100
 const starts=[{x:-1.7,z:1.95},{x:1.24,z:-.65},{x:.85,z:2.75},{x:-5.1,z:-1.5},{x:3.8,z:.08}]
 const clamp=(v:number)=>Math.max(0,Math.min(1,v))
+/** Offsets for cats sharing a room spot; +x leads into the room from the left wall. */
+const SLOTS=[[0,0],[0,.5],[0,-.5],[.5,0],[.5,.5],[.5,-.5]]
 const capital=(s:string)=>s[0].toUpperCase()+s.slice(1)
 
 export function createSimulation(seed=7301, population:Population=5, envSettings:Partial<EnvSettings>={}) {
@@ -151,6 +153,8 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
     }
     if(m.jump){m.deferred={action,point:p}; return true}
     if(m.meet) cancelMeet(m.meet)
+    // A cat dozing inside the cubby slides back out to its opening first.
+    if(c.y===0 && !isWalkable(c)) Object.assign(c,HIDE_SPOT)
     if(action==='pet') {
       release(c,m); pose(c,'petting',2.6)
       c.resident.needs.contact=clamp(c.resident.needs.contact-.4)
@@ -272,12 +276,16 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
         const a=random()*6.28, d=random()*patch.radius*.6, spot={x:patch.x+Math.sin(a)*d,z:patch.z+Math.cos(a)*d}
         if(goTo(c,m,isWalkable(spot)?spot:patch,'sunbathing',(6+random()*6)*linger)) return
       }
-      if(choice==='watch'&&goTo(c,m,WINDOW_SPOT,'watching',5+random()*5)) return
+      const at=(activity:Activity,spot:Point,capacity:number,duration:number)=>{
+        const p=spotFor(c,activity,spot,capacity)
+        return !!p&&goTo(c,m,p,activity,duration)
+      }
+      if(choice==='watch'&&at('watching',WINDOW_SPOT,3,5+random()*5)) return
       if(choice==='zoomies'&&walk(c,m,farFloor(c),true)) return
-      if(choice==='scratch'&&goTo(c,m,POST_SPOT,'scratching',3)) return
-      if(choice==='box'&&goTo(c,m,HIDE_SPOT,'boxed',(6+random()*6)*linger)) return
-      if(choice==='litter'&&goTo(c,m,LITTER_SPOT,'litter',4)){m.ateAt=undefined;return}
-      if(choice==='drink'&&goTo(c,m,WATER_SPOT,'drinking',3)) return
+      if(choice==='scratch'&&at('scratching',POST_SPOT,1,3)) return
+      if(choice==='box'&&at('boxed',HIDE_SPOT,1,(6+random()*6)*linger)) return
+      if(choice==='litter'&&at('litter',LITTER_SPOT,1,4)){m.ateAt=undefined;return}
+      if(choice==='drink'&&at('drinking',WATER_SPOT,1,3)) return
       if(choice==='eat'&&walk(c,m,{x:treat.x+(random()-.5)*.9,z:treat.z+.25})){m.intent='eat';return}
     }
     pose(c,'resting',2)
@@ -332,6 +340,19 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
     n.fatigue=clamp(n.fatigue+TICK*(a==='resting'||a==='perching'?-.03:.003))
     n.curiosity=clamp(n.curiosity+TICK*(a==='walking'||a==='running'||a==='playing'?-.02:.003))
   }
+  /**
+   * A free place for an activity at a shared room spot: up to `capacity` cats, each on its
+   * own slot half a metre apart, or undefined when the spot is full.
+   */
+  function spotFor(c:Cat,activity:Activity,spot:Point,capacity:number):Point|undefined {
+    const others=cats.filter(o=>o!==c&&(o.activity===activity||mind(o).goal?.activity===activity))
+    if(others.length>=capacity) return undefined
+    // A slot is taken by a cat headed there or by any cat still standing on it.
+    const taken=[...others.map(o=>{const m=mind(o); return m.path.length?m.path[m.path.length-1]:o}),
+      ...cats.filter(o=>o!==c&&o.y===0)]
+    return SLOTS.slice(0,capacity).map(([dx,dz])=>({x:spot.x+dx,z:spot.z+dz}))
+      .find(p=>isWalkable(p)&&taken.every(t=>distance(t,p)>.35))
+  }
   /** Walk to a spot and then hold an activity there. */
   function goTo(c:Cat,m:Mind,spot:Point,activity:Activity,duration:number,fast=false) {
     if(!walk(c,m,spot,fast)) return false
@@ -352,7 +373,8 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
       if(m.jump||m.meet||m.tug) continue
       if(random()>=.35+.4*(1-c.resident.temperament.social)) continue
       if(m.sitting){pose(c,'hiding',6);continue}
-      if(!goTo(c,m,HIDE_SPOT,'hiding',6,true)) pose(c,'hiding',6)
+      const p=spotFor(c,'hiding',HIDE_SPOT,SLOTS.length)
+      if(!p||!goTo(c,m,p,'hiding',6,true)) pose(c,'hiding',6)
     }
   }
   function tick() {
@@ -643,6 +665,8 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
     if(t.kind==='plush' && !t.id.endsWith('-tail') && !torn.includes(t.id) && random()<.35){
       const piece=tear(t.id)!
       Object.assign(piece,{x:loser.x,z:loser.z,holder:loser.id})
+      const lm=mind(loser)
+      if(walk(loser,lm,farFloor(loser))){lm.intent='carry'; lm.toy=piece; loser.activity='carrying'}
       note(winner,`Tore the ${t.id} in a tug with ${loser.name}.`); note(loser,`Tore the ${t.id} in a tug with ${winner.name}.`)
     }
   }

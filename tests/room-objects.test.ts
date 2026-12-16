@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import { createSimulation } from '../src/simulation'
-import { PERCHES } from '../src/layout'
+import { BOX_INSIDE, HIDE_SPOT, LITTER_SPOT, PERCHES, POST_SPOT, WATER_SPOT, WINDOW_SPOT, type Point } from '../src/layout'
+import { favorites } from '../src/residents'
 
 type Sim = ReturnType<typeof createSimulation>
 function until(sim: Sim, done: () => boolean, seconds: number) {
@@ -63,14 +64,15 @@ test('quiet cats rest more at the same speed', () => {
     const sim = createSimulation(9, 5)
     sim.quiet = quiet
     let rest = 0, fastest = 0
-    const last = new Map(sim.cats.map(c => [c.id, { x: c.x, z: c.z }]))
+    const last = new Map(sim.cats.map(c => [c.id, { x: c.x, z: c.z, activity: c.activity as string }]))
     for (let i = 0; i < 18000; i++) {
       sim.step(1 / 60)
       for (const c of sim.cats) {
         if (['resting', 'boxed', 'sunbathing'].includes(c.activity)) rest++
         const p = last.get(c.id)!
-        if (c.activity === 'walking') fastest = Math.max(fastest, Math.hypot(c.x - p.x, c.z - p.z))
-        last.set(c.id, { x: c.x, z: c.z })
+        // Leaving the box is an instant hop out to its opening, not walking speed.
+        if (c.activity === 'walking' && p.activity !== 'boxed') fastest = Math.max(fastest, Math.hypot(c.x - p.x, c.z - p.z))
+        last.set(c.id, { x: c.x, z: c.z, activity: c.activity })
       }
     }
     return { rest, fastest }
@@ -119,4 +121,38 @@ test('torn pieces survive leave and tidy', () => {
   const again = createSimulation(seed, { residents: sim.residents, active: sim.cats.map(c => c.id), torn: ['fish'] })
   expect(again.toys.map(t => t.id)).toContain('fish-tail')
   expect(again.torn).toEqual(['fish'])
+})
+
+test('the losing cat carries its torn piece off and puts it down', () => {
+  const { sim } = tugUntilTorn()
+  const tail = sim.toys.find(t => t.id === 'fish-tail')!
+  const loser = sim.cats.find(c => c.id === tail.holder)!
+  until(sim, () => tail.holder === undefined || favorites(loser.resident).toy === 'fish-tail' && loser.activity === 'resting', 60)
+  expect(tail.holder === undefined || favorites(loser.resident).toy === 'fish-tail').toBe(true)
+})
+
+test('cats keep apart at room spots', () => {
+  // Where each activity gathers cats; a cat that crouches in place elsewhere is not at a spot.
+  const spots: Record<string, Point> = { watching: WINDOW_SPOT, scratching: POST_SPOT, boxed: BOX_INSIDE, litter: LITTER_SPOT, drinking: WATER_SPOT, hiding: HIDE_SPOT }
+  const atSpot = (c: { activity: string; x: number; z: number; y: number }) =>
+    c.y === 0 && c.activity in spots && Math.hypot(c.x - spots[c.activity].x, c.z - spots[c.activity].z) < 1.1
+  for (const weather of ['rainy', 'stormy'] as const) {
+    const sim = createSimulation(11, 20, { time: 'manual', hour: 14, weather })
+    for (let i = 0; i < 3000; i++) {
+      sim.step(.1)
+      const at = sim.cats.filter(atSpot)
+      for (const a of at) for (const b of at)
+        if (a !== b) expect(Math.hypot(a.x - b.x, a.z - b.z), `${a.activity}/${b.activity} at ${i}`).toBeGreaterThan(.15)
+      expect(sim.cats.filter(c => c.activity === 'boxed').length).toBeLessThanOrEqual(1)
+      expect(sim.cats.filter(c => c.activity === 'litter').length).toBeLessThanOrEqual(1)
+    }
+  }
+})
+
+test('steering a boxed cat brings it out of the box', () => {
+  const sim = createSimulation(6, 5)
+  expect(until(sim, () => sim.cats.some(c => c.activity === 'boxed'), 600)).toBe(true)
+  const cat = sim.cats.find(c => c.activity === 'boxed')!
+  for (let i = 0; i < 20; i++) { sim.command(cat.id, 'steer', { x: 1, z: 0 }); sim.step(.1) }
+  expect(Math.hypot(cat.x - BOX_INSIDE.x, cat.z - BOX_INSIDE.z)).toBeGreaterThan(.8)
 })

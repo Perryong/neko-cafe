@@ -335,7 +335,8 @@ function setPaused(value: boolean) {
 }
 pauseButton.addEventListener('click', () => setPaused(!paused));
 window.addEventListener('keydown', e => {
-  if (dialog.open || viewer) return;
+  // Café shortcuts stay out of every open dialog (Residents, Room, Motion viewer).
+  if (document.querySelector('dialog[open]')) return;
   if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement)) {
     e.preventDefault(); setPaused(!paused);
   }

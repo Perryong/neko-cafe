@@ -59,3 +59,12 @@ test('quiet cats setting reaches the simulation', async ({page}) => {
   await page.reload();
   expect(await page.evaluate(() => (window as any).neko.sim.quiet)).toBe(true);
 });
+
+test('keys inside the Room dialog stay in the dialog', async ({page}) => {
+  await page.getByRole('button', {name: 'Room'}).click();
+  await room(page).getByLabel('Weather').focus();
+  await page.keyboard.press('Space');
+  await page.keyboard.press('KeyV');
+  await page.keyboard.press('Escape');
+  expect(await page.evaluate(() => (window as any).neko.state())).toMatchObject({paused: false, following: false});
+});
