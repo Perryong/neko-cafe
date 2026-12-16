@@ -1,3 +1,4 @@
+import type { Appearance } from './residents'
 import * as THREE from 'three'
 
 type Vec = [number, number, number]
@@ -200,7 +201,13 @@ function buildCat(coat: Coat) {
   return g
 }
 
-export function createCat(coat: string): THREE.Group {
+const collarGeometry = new THREE.TorusGeometry(.165, .026, 6, 20)
+const collarMaterials = new Map<string, THREE.MeshStandardMaterial>()
+const bellGeometry = new THREE.SphereGeometry(.035, 8, 6)
+const bellMaterial = new THREE.MeshStandardMaterial({ color: '#d8b45a', metalness: .6, roughness: .35 })
+
+export function createCat(appearance: Appearance): THREE.Group {
+  const coat = appearance.coat
   const key: Coat = Object.hasOwn(palettes, coat) ? coat as Coat : 'ginger'
   let g = coatGeometry.get(key)
   if (!g) { g = buildCat(key); coatGeometry.set(key, g) }
@@ -225,11 +232,24 @@ export function createCat(coat: string): THREE.Group {
   if (key === 'cream') mesh.scale.set(.94,.97,.95)
   if (key === 'tabby') mesh.scale.set(1.05,1.01,1.03)
   group.add(mesh)
+  let collarMat = collarMaterials.get(appearance.collar)
+  if (!collarMat) { collarMat = new THREE.MeshStandardMaterial({ color: appearance.collar, roughness: .6 }); collarMaterials.set(appearance.collar, collarMat) }
+  const collar = new THREE.Mesh(collarGeometry, collarMat)
+  collar.position.set(0, -.02, .03); collar.rotation.x = -.45
+  const bell = new THREE.Mesh(bellGeometry, bellMaterial)
+  bell.position.set(0, -.19, .1)
+  rig.head.add(collar, bell)
+  group.scale.setScalar(appearance.size)
   return group
 }
 
 /** Time is simulation time in seconds, phase is a stable offset for this resident. */
-export function poseCat(group: THREE.Group, activity: string, time: number, phase: number): void {
+const aliases: Record<string, string> = {
+  carrying: 'walking', chasing: 'running', socializing: 'grooming', tugging: 'playing', swatting: 'playing',
+}
+export function poseCat(group: THREE.Group, rawActivity: string, time: number, phase: number): void {
+  const activity = aliases[rawActivity] ?? rawActivity
+  const stare = rawActivity === 'staring'
   const r = group.userData.rig as Rig
   const t = time + phase
   const running = activity === 'running', moving = running || activity === 'walking'
@@ -249,7 +269,7 @@ export function poseCat(group: THREE.Group, activity: string, time: number, phas
   const blink = (t % 4.7 + 4.7) % 4.7
   const open = rest ? .095 : pet ? .19 : Math.min(1, .10 + Math.abs(blink - .13) * 8)
   for (const s of [-1, 1]) {
-    r['ear' + s].rotation.set(pet ? -.19 : .032 * Math.sin(t * 2.2 + s), s * (.05 + .07 * Math.sin(t + s)), s * (rest ? -.21 : .025 * breath))
+    r['ear' + s].rotation.set(stare ? .5 : pet ? -.19 : .032 * Math.sin(t * 2.2 + s), s * (.05 + .07 * Math.sin(t + s)), s * (rest ? -.21 : .025 * breath))
     r['eye' + s].scale.y = open
     for (const front of [true, false]) {
       const leg = (front ? 'front' : 'hind') + s

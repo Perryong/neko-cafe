@@ -6,39 +6,54 @@ import {createStage} from './stage';
 import {portrait} from './portraits';
 import {icon} from './icons';
 import {PERCHES, isWalkable, type Point} from './layout';
+import {COATS, favorites, type Appearance, type Resident} from './residents';
+import {loadSave, openStorage, writeSave, type Settings} from './save';
 
 const params = new URLSearchParams(location.search);
-// Developer stress population: ?cats=100
-const sim = createSimulation(Number(params.get('seed')) || 7301, Number(params.get('cats')) || 5);
+// Developer stress population (?cats=100) neither loads nor saves.
+const dev = params.has('cats');
+const storage = dev ? null : openStorage();
+const loaded = dev ? {status: 'fresh' as const, data: undefined} : loadSave(storage);
+const seed = Number(params.get('seed')) || 7301;
+const sim = createSimulation(seed, loaded.data
+  ? {residents: loaded.data.residents, active: loaded.data.active}
+  : Number(params.get('cats')) || 5);
 const app = document.querySelector<HTMLDivElement>('#app')!;
 
 const activityText: Record<string, string> = {
   walking: 'Strolling', running: 'Dashing', resting: 'Napping', grooming: 'Grooming', perching: 'Perched',
-  jumping: 'Mid-jump', petting: 'Enjoying pets', eating: 'Snacking', playing: 'Batting the ball',
+  jumping: 'Mid-jump', petting: 'Enjoying pets', eating: 'Snacking', playing: 'Playing',
+  socializing: 'Grooming a friend', staring: 'Staring someone down', swatting: 'Swatting', chasing: 'Chasing',
+  carrying: 'Carrying a toy', tugging: 'Tug of war',
 };
 const actions: [Action | 'follow', string, string][] = [
   ['pet', 'hand-heart', 'Pet'], ['treat', 'cookie', 'Treat'], ['ball', 'circle-dot', 'Ball'],
+  ['toy', 'paw-print', 'Toy'], ['lure', 'feather', 'Lure'],
   ['call', 'megaphone', 'Call'], ['run', 'rabbit', 'Run'], ['perch', 'sofa', 'Perch'], ['jump', 'arrow-up-from-line', 'Hop down'],
   ['follow', 'focus', 'Follow'],
 ];
+const toyNames: Record<string, string> = {ball: 'the ball', fish: 'the plush fish', mouse: 'the plush mouse', lure: 'the feather lure'};
 
 app.innerHTML = `
 <header class="bar">
   <h1>${icon('coffee')} Neko Café</h1>
   <div class="time">
+    <button id="residents-open">${icon('users')}<span>Residents</span></button>
+    <button id="tidy">${icon('sparkles')}<span>Tidy</span></button>
     <button id="pause" aria-pressed="false">${icon('pause')}<span>Pause</span></button>
     <button id="speed" aria-label="Speed 1×">${icon('footprints')}<span>1×</span></button>
     <button id="overview">${icon('rotate-ccw')}<span>Reset view</span></button>
     <label class="toggle"><input id="reduced" type="checkbox"> Calm camera</label>
   </div>
 </header>
+<p id="notice" class="notice" role="alert" hidden></p>
 <main class="stage" aria-describedby="help">
   <div class="cat-marker" aria-hidden="true"></div>
   <p id="paused-badge" class="badge" hidden>${icon('pause')} Paused</p>
 </main>
 <aside class="panel">
-  <h2 class="sr-only">Residents</h2>
-  <ul class="roster" role="listbox" aria-label="Residents"></ul>
+  <h2 class="sr-only">Residents in the café</h2>
+  <ul class="roster" role="listbox" aria-label="Residents in the café"></ul>
   <section class="selected">
     <div class="who"><img alt=""><div><h2 id="name"></h2><p id="doing"></p></div></div>
     <div class="actions">${actions.map(([a, i, l]) =>
@@ -46,16 +61,51 @@ app.innerHTML = `
     <p id="feedback" role="status" aria-live="polite"></p>
   </section>
   <p id="help" class="help">Tap a cat to select it · tap the floor to send it there · tap furniture to send it up · drag to orbit, pinch or scroll to zoom · drag the ball to throw it · arrow keys/WASD steer, Shift runs · J hops down · V follows · Space pauses.</p>
-</aside>`;
+</aside>
+<dialog id="residents" aria-label="Residents">
+  <header><h2>Residents</h2><button id="residents-close">${icon('x')}<span>Close</span></button></header>
+  <ul class="rows"></ul>
+  <button id="admit">${icon('plus')}<span>Admit a new cat</span></button>
+  <section class="detail"></section>
+</dialog>`;
 
 const $ = <T extends HTMLElement>(s: string) => app.querySelector<T>(s)!;
+const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const roster = $('.roster'), feedback = $('#feedback'), marker = $('.cat-marker');
-let selected = sim.cats[0].id, paused = false, following = false, speed = 1;
-const current = () => sim.cats.find(c => c.id === selected)!;
+const dialog = $<HTMLDialogElement>('#residents'), rows = $('.rows'), detail = $('.detail');
+let selected = sim.cats[0].id, paused = false, following = false;
+let speed: Settings['speed'] = loaded.data?.settings.speed ?? 1;
+const current = () => sim.cats.find(c => c.id === selected) ?? sim.cats[0];
 const say = (text: string) => { feedback.textContent = text; };
+const active = (r: Resident) => sim.cats.some(c => c.resident === r);
 
-roster.innerHTML = sim.cats.map(c => `<li><button role="option" data-id="${c.id}">
-  <img alt="" src="${portrait(c.resident.appearance.coat)}"><span>${c.name}</span></button></li>`).join('');
+// --- Saving ---------------------------------------------------------------
+const notice = $('#notice');
+function warn(text: string, dismissible: boolean) {
+  notice.innerHTML = esc(text) + (dismissible ? ` <button id="notice-close">Dismiss</button>` : '');
+  notice.hidden = false;
+  notice.querySelector('#notice-close')?.addEventListener('click', () => { notice.hidden = true; });
+}
+const unavailable = 'Saving is unavailable — progress lasts until you close this tab.';
+if (!dev && loaded.status === 'unavailable') warn(unavailable, false);
+if (loaded.status === 'recovered') warn("Some saved data couldn't be read and was repaired.", true);
+let savedVersion = -1, lastSave = 0;
+function persist() {
+  if (dev || !storage) return;
+  savedVersion = sim.version; lastSave = performance.now();
+  const ok = writeSave(storage, {
+    version: 1, active: sim.cats.map(c => c.id), residents: sim.residents,
+    settings: {speed, reduced: reduced.checked},
+  });
+  if (!ok) warn(unavailable, false);
+}
+window.addEventListener('pagehide', persist);
+
+// --- Roster strip and selected cat -----------------------------------------
+function renderRoster() {
+  roster.innerHTML = sim.cats.map(c => `<li><button role="option" data-id="${c.id}" aria-selected="${c.id === selected}">
+    <img alt="" src="${portrait(c.resident.appearance)}"><span>${esc(c.name)}</span></button></li>`).join('');
+}
 roster.addEventListener('click', e => {
   const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-id]');
   if (b) select(b.dataset.id!);
@@ -67,7 +117,7 @@ function select(id: string) {
   if (following) stage.follow(true);
   const c = current();
   marker.textContent = c.name;
-  $('.who img').setAttribute('src', portrait(c.resident.appearance.coat));
+  $('.who img').setAttribute('src', portrait(c.resident.appearance));
   $('#name').textContent = c.name;
   $('#doing').textContent = activityText[c.activity];
   for (const b of roster.querySelectorAll<HTMLButtonElement>('[data-id]'))
@@ -89,9 +139,10 @@ function command(action: Action, point?: Point & {run?: boolean}) {
     pet: `${c.name} leans into your hand.`, treat: `A dish of biscuits for ${c.name}.`,
     ball: `${c.name} eyes the ball.`, call: `${c.name} trots over.`, run: `${c.name} dashes off.`, jump: `${c.name} hops down.`,
     move: `${c.name} wanders over.`, perch: `${c.name} sizes up the jump.`,
+    toy: `${c.name} goes after a toy.`, lure: `The lure dances — ${c.name} crouches.`,
   };
-  if (action !== 'steer') say(ok ? lines[action] ?? '' : action === 'perch'
-    ? `That spot is taken — ${c.name} waits.` : `${c.name} can't get there.`);
+  const failed: Partial<Record<Action, string>> = {perch: `That spot is taken — ${c.name} waits.`, toy: 'No free toy right now.'};
+  if (action !== 'steer') say(ok ? lines[action] ?? '' : failed[action] ?? `${c.name} can't get there.`);
 }
 
 app.querySelector('.actions')!.addEventListener('click', e => {
@@ -107,6 +158,7 @@ function toggleFollow(on = !following) {
   stage.follow(on);
 }
 
+let frame = 0;
 const stage = createStage($('.stage'), sim, {
   select: id => id === selected ? toggleFollow(true) : select(id),
   move: (point, perch) => command(perch ? 'perch' : 'move', point),
@@ -120,13 +172,130 @@ const stage = createStage($('.stage'), sim, {
   },
   steer: (dx, dz, run) => command('steer', {x: dx, z: dz, run}),
   tick: dt => {
+    if (sim.version !== savedVersion && performance.now() - lastSave > 2000) persist();
     if (paused) return;
     sim.step(dt * speed);
     stage.advanceClock(dt * speed);
     $('#doing').textContent = activityText[current().activity];
+    if (++frame % 10 === 0) {
+      const available = sim.available(selected);
+      for (const b of app.querySelectorAll<HTMLButtonElement>('.actions [data-action]'))
+        b.disabled = available[b.dataset.action as Action] === false;
+    }
   },
 });
 
+// --- Residents dialog -------------------------------------------------------
+function renderRows() {
+  rows.innerHTML = sim.residents.map((r, i) => {
+    const inside = active(r);
+    return `<li data-row="${r.id}">
+      <img alt="" src="${portrait(r.appearance)}">
+      <div class="who-row"><strong>${esc(r.name)}</strong><span class="state">${inside ? 'In café' : 'Out'}</span></div>
+      <div class="row-actions">
+        <button data-do="up"${i === 0 ? ' disabled' : ''}>${icon('arrow-up')}<span>Move up</span></button>
+        <button data-do="down"${i === sim.residents.length - 1 ? ' disabled' : ''}>${icon('arrow-down')}<span>Move down</span></button>
+        ${inside
+          ? `<button data-do="out"${sim.cats.length <= 1 ? ' disabled' : ''}>${icon('log-out')}<span>Send out</span></button>`
+          : `<button data-do="in"${sim.cats.length >= 100 ? ' disabled' : ''}>${icon('log-in')}<span>Readmit</span></button>`}
+        <button data-do="edit">${icon('pencil')}<span>Edit</span></button>
+        <button data-do="journal">${icon('book-open')}<span>Journal</span></button>
+      </div></li>`;
+  }).join('');
+  $<HTMLButtonElement>('#admit').disabled = sim.cats.length >= 100;
+}
+function rosterChanged() {
+  renderRows(); renderRoster();
+  if (!sim.cats.some(c => c.id === selected)) select(sim.cats[0].id);
+  else select(selected);
+  persist();
+}
+function sendOut(id: string) {
+  const order = sim.residents.map(r => r.id), wasSelected = id === selected;
+  if (!sim.leave(id)) return;
+  if (wasSelected) {
+    // Next active roster entry after the one that left, wrapping around.
+    const after = [...order.slice(order.indexOf(id) + 1), ...order].find(o => sim.cats.some(c => c.id === o))!;
+    selected = after;
+    toggleFollow(false);
+  }
+  rosterChanged();
+  say(`${sim.residents.find(r => r.id === id)!.name} slips out through the flap.`);
+}
+rows.addEventListener('click', e => {
+  const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-do]');
+  if (!b) return;
+  const id = b.closest<HTMLElement>('[data-row]')!.dataset.row!;
+  const ids = sim.residents.map(r => r.id), i = ids.indexOf(id);
+  const action = b.dataset.do;
+  if (action === 'up' || action === 'down') {
+    const j = action === 'up' ? i - 1 : i + 1;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    sim.reorder(ids); rosterChanged();
+    rows.querySelector<HTMLButtonElement>(`[data-row="${id}"] [data-do="${action}"]`)?.focus();
+  }
+  if (action === 'out') sendOut(id);
+  if (action === 'in' && sim.admit(id)) { rosterChanged(); say(`${sim.residents[i].name} pads back in.`); }
+  if (action === 'edit') showEditor(sim.residents[i]);
+  if (action === 'journal') showJournal(sim.residents[i]);
+});
+$('#admit').addEventListener('click', () => {
+  const cat = sim.admit();
+  if (!cat) return;
+  rosterChanged();
+  say(`${cat.name} wanders in through the flap.`);
+  showEditor(cat.resident);
+});
+
+function showEditor(r: Resident) {
+  const draft: Appearance = {...r.appearance};
+  detail.innerHTML = `<form class="editor"><h3>Edit ${esc(r.name)}</h3>
+    <img class="preview" alt="Preview">
+    <label>Name <input name="name" maxlength="20" value="${esc(r.name)}"></label>
+    <label>Coat <select name="coat">${COATS.map(c => `<option${c === draft.coat ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
+    <label>Collar <input name="collar" type="color" value="${draft.collar}"></label>
+    <label>Size <input name="size" type="range" min="0.85" max="1.15" step="0.01" value="${draft.size}"></label>
+    <p class="error" role="alert"></p>
+    <div class="form-actions"><button type="submit">Save</button><button type="button" data-cancel>Cancel</button></div></form>`;
+  const form = detail.querySelector('form')!, preview = form.querySelector('img')!;
+  const field = (n: string) => form.elements.namedItem(n) as HTMLInputElement;
+  const refresh = () => {
+    Object.assign(draft, {coat: field('coat').value, collar: field('collar').value, size: Number(field('size').value)});
+    preview.src = portrait(draft);
+  };
+  refresh();
+  form.addEventListener('input', refresh);
+  form.querySelector('[data-cancel]')!.addEventListener('click', () => { detail.innerHTML = ''; });
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const name = field('name').value.trim();
+    if (!name) { form.querySelector('.error')!.textContent = "Name can't be empty."; return; }
+    Object.assign(r.appearance, draft);
+    sim.rename(r.id, name);
+    detail.innerHTML = '';
+    rosterChanged();
+  });
+  detail.scrollIntoView({block: 'nearest'});
+  field('name').focus();
+}
+
+function showJournal(r: Resident) {
+  const fav = favorites(r), nameOf = (id: string) => sim.residents.find(o => o.id === id)?.name ?? id;
+  const placeOf = (id: string) => PERCHES.find(p => p.id === id)?.label ?? id;
+  const list = (items: string[]) => items.length ? items.map(esc).join(', ') : 'Nothing yet.';
+  detail.innerHTML = `<div class="journal"><h3>${esc(r.name)}'s journal</h3>
+    <dl><dt>Favorite spots</dt><dd class="places">${list(fav.places.map(placeOf))}</dd>
+    <dt>Favorite companions</dt><dd class="companions">${list(fav.companions.map(nameOf))}</dd>
+    <dt>Favorite toy</dt><dd class="toy">${fav.toy ? esc(toyNames[fav.toy] ?? fav.toy) : 'Nothing yet.'}</dd></dl>
+    <h4>Recent moments</h4>
+    ${r.journal.length ? `<ol>${[...r.journal].reverse().map(m => `<li>${esc(m.text)}</li>`).join('')}</ol>` : '<p>Nothing yet.</p>'}</div>`;  detail.scrollIntoView({block: 'nearest'});
+}
+
+$('#residents-open').addEventListener('click', () => { renderRows(); detail.innerHTML = ''; dialog.showModal(); });
+$('#residents-close').addEventListener('click', () => dialog.close());
+
+// --- Header controls ---------------------------------------------------------
+$('#tidy').addEventListener('click', () => { sim.tidy(); say('Toys tidied away.'); });
 const pauseButton = $<HTMLButtonElement>('#pause');
 function setPaused(value: boolean) {
   paused = value;
@@ -136,6 +305,7 @@ function setPaused(value: boolean) {
 }
 pauseButton.addEventListener('click', () => setPaused(!paused));
 window.addEventListener('keydown', e => {
+  if (dialog.open) return;
   if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement)) {
     e.preventDefault(); setPaused(!paused);
   }
@@ -143,20 +313,24 @@ window.addEventListener('keydown', e => {
   if (e.code === 'KeyJ') command('jump');
   if (e.code === 'KeyV') toggleFollow();
 });
-$('#overview').addEventListener('click', () => {
-  toggleFollow(false);
-});
+$('#overview').addEventListener('click', () => toggleFollow(false));
 const reduced = $<HTMLInputElement>('#reduced');
 const speedButton = $<HTMLButtonElement>('#speed');
-speedButton.addEventListener('click', () => {
-  speed = speed === 1 ? .5 : speed === .5 ? .25 : 1;
+function showSpeed() {
   const label = speed === 1 ? '1×' : speed === .5 ? '½×' : '¼×';
   speedButton.setAttribute('aria-label', `Speed ${label}`);
-  speedButton.querySelector('span')!.textContent = label;
+  speedButton.querySelector('span:not(.icon)')!.textContent = label;
+}
+speedButton.addEventListener('click', () => {
+  speed = speed === 1 ? .5 : speed === .5 ? .25 : 1;
+  showSpeed(); persist();
 });
-reduced.checked = matchMedia('(prefers-reduced-motion: reduce)').matches;
-reduced.addEventListener('change', () => stage.setReduced(reduced.checked));
+reduced.checked = loaded.data?.settings.reduced ?? matchMedia('(prefers-reduced-motion: reduce)').matches;
+stage.setReduced(reduced.checked);
+reduced.addEventListener('change', () => { stage.setReduced(reduced.checked); persist(); });
+showSpeed();
 
+renderRoster();
 select(selected);
 // Test/benchmark hook.
-Object.assign(window, {neko: {sim, stage, state: () => ({paused, following, selected, speed})}});
+Object.assign(window, {neko: {sim, stage, save: persist, state: () => ({paused, following, selected, speed})}});

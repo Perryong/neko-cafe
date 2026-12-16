@@ -31,6 +31,16 @@ import icon29 from 'lucide-static/icons/chevron-right.svg?raw';
 import icon30 from 'lucide-static/icons/circle-check.svg?raw';
 import icon31 from 'lucide-static/icons/circle-user-round.svg?raw';
 import icon32 from 'lucide-static/icons/menu.svg?raw';
+import iconx0 from 'lucide-static/icons/feather.svg?raw';
+import iconx1 from 'lucide-static/icons/users.svg?raw';
+import iconx2 from 'lucide-static/icons/sparkles.svg?raw';
+import iconx3 from 'lucide-static/icons/book-open.svg?raw';
+import iconx4 from 'lucide-static/icons/pencil.svg?raw';
+import iconx5 from 'lucide-static/icons/arrow-up.svg?raw';
+import iconx6 from 'lucide-static/icons/arrow-down.svg?raw';
+import iconx7 from 'lucide-static/icons/log-out.svg?raw';
+import iconx8 from 'lucide-static/icons/log-in.svg?raw';
+import iconx9 from 'lucide-static/icons/plus.svg?raw';
 const icons: Record<string,string> = {
   'paw-print':icon0,
   'cat':icon1,
@@ -64,6 +74,16 @@ const icons: Record<string,string> = {
   'chevron-right':icon29,
   'circle-check':icon30,
   'circle-user-round':icon31,
-  'menu':icon32
+  'menu':icon32,
+  'feather':iconx0,
+  'users':iconx1,
+  'sparkles':iconx2,
+  'book-open':iconx3,
+  'pencil':iconx4,
+  'arrow-up':iconx5,
+  'arrow-down':iconx6,
+  'log-out':iconx7,
+  'log-in':iconx8,
+  'plus':iconx9
 };
 export const icon = (name:string) => '<span aria-hidden="true" class="icon">' + icons[name] + '</span>';

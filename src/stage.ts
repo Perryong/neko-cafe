@@ -48,11 +48,35 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
   const floorShadow=new THREE.Mesh(new THREE.PlaneGeometry(100,100),new THREE.ShadowMaterial({color:0x796443,opacity:.22}));
   floorShadow.rotation.x=-Math.PI/2;floorShadow.position.y=-.44;floorShadow.receiveShadow=true;scene.add(floorShadow);
   const room=createRoom();scene.add(room);
-  const cats=sim.cats.map(cat=>{
-    const group=createCat(cat.resident.appearance.coat);
-    group.userData.catId=cat.id;
-    scene.add(group);return group;
-  });
+  // Meshes follow the population by cat ID; an appearance edit rebuilds that cat.
+  const meshes=new Map<string,{group:THREE.Group;look:string}>();
+  function syncCats(){
+    const live=new Set(sim.cats.map(c=>c.id));
+    for(const [id,m] of meshes) if(!live.has(id)){scene.remove(m.group);meshes.delete(id);}
+    for(const c of sim.cats){
+      const look=JSON.stringify(c.resident.appearance), had=meshes.get(c.id);
+      if(had?.look===look) continue;
+      if(had) scene.remove(had.group);
+      const group=createCat(c.resident.appearance);
+      group.userData.catId=c.id;scene.add(group);meshes.set(c.id,{group,look});
+    }
+  }
+  syncCats();
+  // Original plush toys and a feather lure.
+  const soft=(color:string)=>new THREE.MeshStandardMaterial({color,roughness:.95});
+  const fish=new THREE.Group();
+  const fishBody=new THREE.Mesh(new THREE.SphereGeometry(.12,12,8),soft('#5d9c94'));fishBody.scale.set(.7,.8,1.5);
+  const fishTail=new THREE.Mesh(new THREE.ConeGeometry(.09,.14,4),soft('#e3a35a'));fishTail.rotation.x=Math.PI/2;fishTail.position.z=-.22;
+  fish.add(fishBody,fishTail);
+  const mouse=new THREE.Group();
+  const mouseBody=new THREE.Mesh(new THREE.SphereGeometry(.1,12,8),soft('#a7a39b'));mouseBody.scale.set(.8,.75,1.3);
+  for(const s of [-1,1]){const ear=new THREE.Mesh(new THREE.SphereGeometry(.045,8,6),soft('#d9a19a'));ear.position.set(s*.06,.08,.07);ear.scale.z=.4;mouse.add(ear);}
+  const mouseTail=new THREE.Mesh(new THREE.CylinderGeometry(.008,.008,.25,4),soft('#d9a19a'));mouseTail.rotation.x=Math.PI/2;mouseTail.position.z=-.22;
+  mouse.add(mouseBody,mouseTail);
+  const lure=new THREE.Group();
+  ['#c9773a','#4f7f74','#b0505a'].forEach((color,i)=>{const f=new THREE.Mesh(new THREE.ConeGeometry(.04,.22,5),soft(color));f.rotation.z=(i-1)*.5;f.position.y=.1;lure.add(f);});
+  const toyMeshes:Record<string,THREE.Group>={fish,mouse,lure};
+  for(const g of Object.values(toyMeshes)){g.traverse(o=>{o.castShadow=true;});scene.add(g);}
   const marker=new THREE.Mesh(new THREE.RingGeometry(.49,.535,48),new THREE.MeshBasicMaterial({color:0xe49a45,side:THREE.DoubleSide,transparent:true,opacity:.9,depthWrite:false}));
   marker.rotation.x=-Math.PI/2;scene.add(marker);
   const ball=new THREE.Group();
@@ -86,7 +110,7 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
   }
   function pick(e:PointerEvent){
     aim(e);
-    const hits=ray.intersectObjects([...cats,room,...(ball.visible?[ball]:[])],true);
+    const hits=ray.intersectObjects([...[...meshes.values()].map(m=>m.group),room,...(ball.visible?[ball]:[])],true);
     for(const hit of hits){
       let o:THREE.Object3D|null=hit.object;
       while(o){
@@ -149,11 +173,20 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
     }
     hooks.tick(dt);
     time=simClock;
+    syncCats();
     sim.cats.forEach((c,i)=>{
-      cats[i].position.set(c.x,c.y,c.z);cats[i].rotation.y=c.heading;
-      poseCat(cats[i],c.activity,time,i*.87);
+      const g=meshes.get(c.id)!.group;
+      g.position.set(c.x,c.y,c.z);g.rotation.y=c.heading;
+      poseCat(g,c.activity,time,i*.87);
     });
-    const active=sim.cats.find(c=>c.id===selected)!;
+    for(const t of sim.toys){
+      const g=toyMeshes[t.id];if(!g)continue;
+      g.visible=t.active;
+      const h=t.holder?sim.cats.find(c=>c.id===t.holder):undefined;
+      g.position.set(t.x,h?h.y+.42:t.kind==='lure'?.12+.06*Math.sin(time*9):.1,t.z);
+      g.rotation.y=h?h.heading:t.x*.7+t.z;
+    }
+    const active=sim.cats.find(c=>c.id===selected)??sim.cats[0];
     marker.position.set(active.x,active.y+.023,active.z);
     if(following){
       const dest=new THREE.Vector3(active.x,active.y+.52,active.z);
@@ -174,7 +207,7 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
     follow(on:boolean){
       if(!on){overview();return;}
       following=true;
-      const c=sim.cats.find(c=>c.id===selected)!;
+      const c=sim.cats.find(c=>c.id===selected)??sim.cats[0];
       const old=controls.target.clone();controls.target.set(c.x,c.y+.52,c.z);
       camera.position.add(controls.target).sub(old);
       camera.zoom=2.65;camera.updateProjectionMatrix();controls.update();
@@ -184,6 +217,6 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
     /** Fraction (0–1) of the canvas where a floor point appears. */
     toScreen(x:number,z:number){const v=new THREE.Vector3(x,0,z).project(camera);return {x:v.x/2+.5,y:.5-v.y/2};},
     visible(){return sim.cats.filter(c=>{const v=new THREE.Vector3(c.x,c.y+.4,c.z).project(camera);return Math.abs(v.x)<=1&&Math.abs(v.y)<=1;}).length;},
-    stats(){return {cats:sim.cats.length,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};}
+    stats(){return {cats:meshes.size,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};}
   };
 }

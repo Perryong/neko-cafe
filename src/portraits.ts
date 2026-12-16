@@ -1,3 +1,4 @@
+import type { Appearance } from './residents';
 // Small hand-drawn coat studies serve as stable roster portraits even when a cat is moving.
 const palettes: Record<string, string[]> = {
   ginger: ['#f5dfbc','#dd9558','#ad673a','#f9e0b9'],
@@ -6,7 +7,8 @@ const palettes: Record<string, string[]> = {
   tabby: ['#dbe3e9','#a3a6a5','#6e7777','#e7e3d6'],
   calico: ['#f0dcd3','#f7e6c7','#805c47','#fff0d7']
 };
-export function portrait(coat: string): string {
+export function portrait(appearance: Appearance): string {
+  const coat = appearance.coat;
   const [back, fur, stripe, chin] = palettes[coat] ?? palettes.ginger;
   const canvas=document.createElement('canvas');
   canvas.width=canvas.height=144;
@@ -32,5 +34,8 @@ export function portrait(coat: string): string {
   stroke('M21 39 Q24 35 28 38 M44 38 Q48 35 51 38',ink,2);
   path('M33 44 Q36 42 39 44 L36 47Z','#af7566');stroke('M36 47 Q35 51 32 49 M36 47 Q37 51 40 49','#785a48',1.1);
   stroke('M22 46 L7 43 M22 49 L8 50 M50 46 L64 42 M50 49 L65 50',coat==='tuxedo'?'#ccc8ba':'#987e64',.85);
+  // Collar with a small bell.
+  stroke('M20 59 Q36 66 52 59',appearance.collar,4.5);
+  path('M33 63 A3.5 3.5 0 1 0 39 63 A3.5 3.5 0 1 0 33 63Z','#d8b45a');
   return canvas.toDataURL();
 }
