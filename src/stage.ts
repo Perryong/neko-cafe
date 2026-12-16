@@ -177,7 +177,7 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
     sim.cats.forEach((c,i)=>{
       const g=meshes.get(c.id)!.group;
       g.position.set(c.x,c.y,c.z);g.rotation.y=c.heading;
-      poseCat(g,c.activity,time,i*.87);
+      poseCat(g,c.activity,time,i*.87,{paw:c.resident.paw,progress:c.jumpProgress,variant:c.variant});
     });
     for(const t of sim.toys){
       const g=toyMeshes[t.id];if(!g)continue;

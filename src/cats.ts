@@ -247,44 +247,137 @@ export function createCat(appearance: Appearance): THREE.Group {
 const aliases: Record<string, string> = {
   carrying: 'walking', chasing: 'running', socializing: 'grooming', tugging: 'playing', swatting: 'playing',
 }
-export function poseCat(group: THREE.Group, rawActivity: string, time: number, phase: number): void {
+export interface PoseOptions { paw?: 'left'|'right'; progress?: number; variant?: number }
+type Leg = { swing: number; paw: number }
+
+/**
+ * Pose the shared rig. Time is simulation time in seconds, phase a stable per-cat offset.
+ * The cat faces +z, so its left side is +x (side +1).
+ */
+export function poseCat(group: THREE.Group, rawActivity: string, time: number, phase: number, opts: PoseOptions = {}): void {
   const activity = aliases[rawActivity] ?? rawActivity
-  const stare = rawActivity === 'staring'
   const r = group.userData.rig as Rig
   const t = time + phase
-  const running = activity === 'running', moving = running || activity === 'walking'
-  const rest = activity === 'resting', groom = activity === 'grooming', eating = activity === 'eating'
-  const pet = activity === 'petting', jump = activity === 'jumping', play = activity === 'playing'
-  const seated = groom || activity === 'perching'
-  const stride = t * (running ? 13.4 : 8.9)
   const breath = Math.sin(t * 2.5)
-  r.body.position.y = .48 + breath * .004 + (moving ? Math.cos(stride * 2) * (running ? .025 : .011) : 0)
-    - (rest ? .201 : seated ? .102 : eating ? .045 : 0)
-  r.body.rotation.x = seated ? -.32 : running ? Math.sin(stride) * .09 : 0
-  r.head.rotation.set(
-    eating ? .59 + Math.sin(t * 7) * .105 : groom ? .31 + Math.sin(t * 5.8) * .18 : rest ? .13 : seated ? .30 : -.02,
-    groom ? .54 : rest ? -.43 : Math.sin(t * (moving ? .65 : .9)) * .12,
-    pet ? .35 + .07 * breath : groom ? -.28 : .026 * breath,
-  )
-  const blink = (t % 4.7 + 4.7) % 4.7
-  const open = rest ? .095 : pet ? .19 : Math.min(1, .10 + Math.abs(blink - .13) * 8)
+  const running = activity === 'running', moving = running || activity === 'walking'
+  const stride = t * (running ? 13.4 : 8.9)
+  const pawSide = opts.paw === 'left' ? 1 : -1
+  const variant = activity === 'resting' ? opts.variant ?? 0 : 0
+  const curled = activity === 'resting' && variant === 0 || activity === 'boxed'
+  const seated = ['grooming', 'perching', 'watching'].includes(activity)
+
+  // Defaults: standing still.
+  let bodyY = 0, pitch = 0, roll = 0
+  let head: [number, number, number] = [-.02, Math.sin(t * (moving ? .65 : .9)) * .12, .026 * breath]
+  let earBack = 0, eyes = Math.min(1, .10 + Math.abs(((t % 4.7) + 4.7) % 4.7 - .13) * 8)
+  let tailCurl = false, tailSpeed = 1.6
+  const legs: Record<string, Leg> = {}
+  const set = (front: boolean, side: number, swing: number, paw = 0) => { legs[(front ? 'front' : 'hind') + side] = { swing, paw } }
+  for (const side of [-1, 1]) for (const front of [true, false]) {
+    const step = Math.sin(stride + ((side > 0) === front ? 0 : Math.PI) + (running && !front ? .94 : 0))
+    set(front, side, moving ? step * (running ? .74 : .45) : 0, moving ? -Math.max(0, step) * .43 : 0)
+  }
+  const fold = () => { for (const side of [-1, 1]) { set(true, side, -.94, -.35); set(false, side, .96, -.35) } }
+  const sit = () => { for (const side of [-1, 1]) { set(true, side, 0, 0); set(false, side, .91, -.35) } }
+
+  if (moving) { bodyY = Math.cos(stride * 2) * (running ? .025 : .011); pitch = running ? Math.sin(stride) * .09 : 0 }
+  if (seated) { bodyY = -.102; pitch = -.32; sit(); tailCurl = true; head = [.30, head[1], head[2]] }
+  switch (activity) {
+    case 'resting':
+      fold(); tailCurl = true; eyes = .095; earBack = -.21
+      if (variant === 0) { bodyY = -.201; head = [.13, -.43, .026 * breath] }
+      if (variant === 1) { bodyY = -.17; head = [.04, .1 * Math.sin(t * .4), 0]; for (const side of [-1, 1]) set(true, side, -.2, .9) }
+      if (variant === 2) { bodyY = -.21; roll = .85; head = [.1, -.2, -.5]; for (const side of [-1, 1]) { set(true, side, -.5); set(false, side, -.3) } }
+      break
+    case 'boxed': fold(); bodyY = -.23; roll = .25; eyes = .05; head = [.2, -.6, .2]; break
+    case 'sunbathing':
+      bodyY = -.22; roll = 1.25; eyes = .12; tailCurl = false
+      head = [-.1, -.15, -.9]
+      for (const side of [-1, 1]) { set(true, side, -.7 - .05 * breath, .2); set(false, side, .55, .2) }
+      break
+    case 'watching': head = [-.18, Math.sin(t * .8) * .5, .05 * Math.sin(t * 1.7)]; eyes = 1; break
+    case 'hiding': fold(); bodyY = -.25; head = [.25, 0, 0]; earBack = .55; eyes = 1; break
+    case 'scratching':
+      bodyY = .14; pitch = -1.0; tailCurl = false
+      for (const side of [-1, 1]) { set(true, side, -1.55 - .35 * Math.sin(t * 8 + side * 1.6), -.4); set(false, side, -.95, .5) }
+      head = [.45, 0, 0]
+      break
+    case 'litter':
+      bodyY = -.12; pitch = -.25; head = [-.1, Math.sin(t * .6) * .3, 0]
+      for (const side of [-1, 1]) { set(true, side, -.1); set(false, side, -.6, .4) }
+      break
+    case 'eating': bodyY = -.045; head = [.59 + Math.sin(t * 7) * .105, 0, 0]; break
+    case 'drinking': bodyY = -.06; head = [.75 + Math.sin(t * 14) * .05, 0, 0]; for (const side of [-1, 1]) set(true, side, -.15); break
+    case 'stretching':
+      bodyY = -.05; pitch = .35; tailCurl = false; head = [-.25, 0, 0]
+      for (const side of [-1, 1]) { set(true, side, -1.1, .3); set(false, side, .1) }
+      break
+    case 'kneading':
+      bodyY = -.04; pitch = -.08
+      for (const side of [-1, 1]) set(true, side, -.25 - .3 * Math.max(0, Math.sin(t * 5 + (side > 0 ? 0 : Math.PI))), -.3)
+      head = [.15, 0, 0]; eyes = .4
+      break
+    case 'petting': head = [-.02, head[1], .35 + .07 * breath]; eyes = .19; earBack = -.19; break
+    case 'staring': earBack = .5; head = [-.08, 0, 0]; break
+    case 'grooming': {
+      head = [.31 + Math.sin(t * 5.8) * .18, .54, -.28]
+      set(true, pawSide, -.96 - .27 * Math.sin(t * 6), -.5)
+      break
+    }
+    case 'playing': {
+      // Preferred paw: reach out, test with a tap, then swipe.
+      const beat = (t * 1.2) % 1
+      const reach = beat < .4 ? -1.0 : beat < .7 ? -.9 - .25 * Math.sin(t * 16) : -1.3 + 1.1 * (beat - .7) / .3
+      set(true, pawSide, reach, -.5)
+      pitch = -.12; tailSpeed = 4
+      break
+    }
+    case 'jumping': {
+      const p = opts.progress ?? .5
+      if (p < .14) { bodyY = -.13; pitch = -.05; for (const side of [-1, 1]) { set(true, side, -.25); set(false, side, -1.1, .6) } }
+      else if (p < .3) { bodyY = .05; pitch = -.28; for (const side of [-1, 1]) { set(true, side, -.7); set(false, side, .6, -.2) } }
+      else if (p < .75) { pitch = -.05; for (const side of [-1, 1]) { set(true, side, -.95, .2); set(false, side, .5, -.3) } }
+      else if (p < .88) { pitch = .32; for (const side of [-1, 1]) { set(true, side, -.25); set(false, side, .45, -.2) } }
+      else { bodyY = -.04; pitch = .1; for (const side of [-1, 1]) { set(true, side, -.1); set(false, side, -.2) } }
+      tailCurl = false
+      break
+    }
+  }
+
+  r.body.position.y = .48 + breath * .004 + bodyY
+  r.body.rotation.set(pitch, 0, roll)
+  r.head.rotation.set(...head)
   for (const s of [-1, 1]) {
-    r['ear' + s].rotation.set(stare ? .5 : pet ? -.19 : .032 * Math.sin(t * 2.2 + s), s * (.05 + .07 * Math.sin(t + s)), s * (rest ? -.21 : .025 * breath))
-    r['eye' + s].scale.y = open
+    r['ear' + s].rotation.set(earBack || .032 * Math.sin(t * 2.2 + s), s * (.05 + .07 * Math.sin(t + s)), s * (activity === 'resting' ? -.21 : .025 * breath))
+    r['eye' + s].scale.y = eyes
     for (const front of [true, false]) {
-      const leg = (front ? 'front' : 'hind') + s
-      const step = Math.sin(stride + ((s > 0) === front ? 0 : Math.PI) + (running && !front ? .94 : 0))
-      const liftPaw = front && s === 1 && (groom || play)
-      const swing = moving ? step * (running ? .74 : .45) : rest ? (front ? -.94 : .96) : seated && !front ? .91 :
-        liftPaw ? -.96 - .27 * Math.sin(t * 6) : jump ? (front ? -.48 : .73) : 0
-      r[leg].rotation.x = swing
-      r[leg + 'Paw'].rotation.x = moving ? -Math.max(0, step) * .43 : rest || seated ? -.35 : liftPaw ? -.5 : 0
+      const leg = (front ? 'front' : 'hind') + s, l = legs[leg]
+      r[leg].rotation.x = l.swing
+      r[leg + 'Paw'].rotation.x = l.paw
     }
   }
   for (let i = 0; i < tailPoints.length; i++) {
     const tail = r['tail' + i]
-    tail.rotation.x = rest || seated ? (i === 1 ? -.87 : i === 2 ? -.60 : 0) : running ? -.11 : 0
-    tail.rotation.y = (rest || seated ? .25 : .047) + Math.sin(t * (play ? 4 : 1.6) - i * .38) * (i ? .082 : .15)
+    tail.rotation.x = tailCurl ? (i === 1 ? -.87 : i === 2 ? -.60 : 0) : running ? -.11 : 0
+    tail.rotation.y = (tailCurl ? .25 : .047) + Math.sin(t * tailSpeed - i * .38) * (i ? .082 : .15) + (curled ? .2 : 0)
     tail.rotation.z = Math.sin(t * 1.1 - i * .2) * .035
   }
+}
+
+type JointName = 'shoulderL'|'shoulderR'|'hipL'|'hipR'|'pawFL'|'pawFR'|'pawHL'|'pawHR'|'hockL'|'hockR'|'toeL'|'toeR'
+/** World positions of the leg joints after posing; paw/toe points are 0.17 m down each paw bone. */
+export function jointPositions(group: THREE.Group): Record<JointName, THREE.Vector3> {
+  group.updateMatrixWorld(true)
+  const r = group.userData.rig as Rig
+  const at = (bone: string, down = 0) => r[bone].localToWorld(new THREE.Vector3(0, -down, 0))
+  const out = {} as Record<JointName, THREE.Vector3>
+  for (const [k, side] of [['L', 1], ['R', -1]] as const) {
+    out[`shoulder${k}`] = at('front' + side)
+    out[`hip${k}`] = at('hind' + side)
+    out[`pawF${k}`] = at(`front${side}Paw`, .17)
+    out[`pawH${k}`] = at(`hind${side}Paw`, .17)
+    out[`hock${k}`] = at(`hind${side}Paw`)
+    out[`toe${k}`] = out[`pawH${k}`]
+  }
+  return out
 }
