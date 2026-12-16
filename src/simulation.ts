@@ -1,25 +1,26 @@
-import { distance, isWalkable, PERCHES, route, type Perch, type Point } from './layout'
+import { distance, FLAP, isWalkable, PERCHES, route, type Perch, type Point } from './layout'
+import { createResident, type Resident } from './residents'
 
-const coats=['ginger','tuxedo','cream','tabby','calico'] as const
-const names=['Miso','Sesame','Mochi','Olive','Maple']
-export type Coat=typeof coats[number]
 export type Activity='walking'|'running'|'resting'|'grooming'|'perching'|'jumping'|'petting'|'eating'|'playing'
 export type Action='move'|'run'|'steer'|'perch'|'jump'|'pet'|'call'|'ball'|'treat'
 export interface Cat extends Point {
-  id:string; name:string; coat:Coat; y:number; heading:number; activity:Activity
+  id:string; name:string; resident:Resident; y:number; heading:number; activity:Activity
   activityTime:number; jumpProgress:number
 }
 type Target=Point & {run?:boolean}
+type Choice='rest'|'groom'|'explore'|'perch'|'play'|'eat'
 interface Command { action:Action; point?:Target }
 interface Jump { start:Point & {y:number}; end:Point & {y:number}; duration:number; perch?:Perch }
 interface Mind {
   path:Point[]; timer:number; target?:Perch; sitting?:Perch; jump?:Jump; deferred?:Command
-  intent?:'eat'|'play'; hunger:number; pace:number; steer?:Point
+  intent?:'eat'|'play'; pace:number; steer?:Point; last?:Choice
 }
-const TICK=1/60
+export type Population = number | { residents: Resident[]; active: string[] }
+const TICK=1/60, MAX=100
 const starts=[{x:-1.7,z:1.95},{x:1.24,z:-.65},{x:.85,z:2.75},{x:-5.1,z:-1.5},{x:3.8,z:.08}]
+const clamp=(v:number)=>Math.max(0,Math.min(1,v))
 
-export function createSimulation(seed=7301,count=5) {
+export function createSimulation(seed=7301, population:Population=5) {
   let state=seed>>>0, remainder=0
   const random=()=>{ state=(Math.imul(1664525,state)+1013904223)>>>0; return state/4294967296 }
   function randomFloor():Point {
@@ -27,26 +28,60 @@ export function createSimulation(seed=7301,count=5) {
     do {p={x:(random()-.5)*10.7,z:(random()-.5)*7.8}} while(!isWalkable(p))
     return p
   }
-  const cats:Cat[]=[], minds=new Map<string,Mind>(), reservations=new Map<string,string>()
+  const residents:Resident[]=[], cats:Cat[]=[], minds=new Map<string,Mind>()
+  const reservations=new Map<string,string[]>()
   const ball={x:1.64,z:1.78,vx:0,vz:0,active:false}
   const treat={x:0,z:2.35,active:false}
   let foodTime=0, ballOwner=''
-  for(let i=0;i<Math.min(100,Math.max(1,Math.floor(count)));i++){
-    const index=i%5, name=names[index]+(i>=5?' '+(1+Math.floor(i/5)):'')
-    const window=PERCHES[0], sitting=i===3?window:undefined
-    const cat:Cat={id:name.toLowerCase().replace(' ','-'), name,coat:coats[index],
-      ...(starts[i]??randomFloor()),y:sitting?.landing.y??0,heading:[.45,-.95,2.2,1.25,-.5][index],
-      activity:sitting?'perching':i===1?'grooming':'resting', activityTime:0,jumpProgress:0}
+  const sim={cats,residents,ball,treat,time:0,version:0,command,step,admit,leave,reorder,rename}
+
+  function spawn(r:Resident, at:Point, activity:Activity, sitting?:Perch, heading=random()*6.28) {
+    const cat:Cat={id:r.id,name:r.name,resident:r,...at,y:sitting?.landing.y??0,heading,activity,activityTime:0,jumpProgress:0}
+    minds.set(cat.id,{path:[],timer:3+random()*6,sitting,pace:.77+random()*.22})
+    if(sitting) reservations.set(sitting.id,[cat.id])
     cats.push(cat)
-    minds.set(cat.id,{path:[],timer:i===0?.75:3+random()*6,sitting,hunger:.55+random()*.4,pace:.77+random()*.22})
-    if(sitting) reservations.set(sitting.id,cat.id)
+    return cat
+  }
+  if(typeof population==='number'){
+    const taken=new Set<string>()
+    for(let i=0;i<Math.min(MAX,Math.max(1,Math.floor(population)||1));i++){
+      const r=createResident(seed,i,taken); taken.add(r.id); residents.push(r)
+      const index=i%5, sitting=i===3?PERCHES[0]:undefined
+      const cat=spawn(r,starts[i]??randomFloor(),sitting?'perching':i===1?'grooming':'resting',sitting,[.45,-.95,2.2,1.25,-.5][index])
+      if(sitting) Object.assign(cat,{x:sitting.landing.x,z:sitting.landing.z})
+      if(i===0) minds.get(cat.id)!.timer=.75
+    }
+  } else {
+    residents.push(...population.residents)
+    const active=new Set(population.active)
+    // Reload into safe resting positions on the floor.
+    for(const r of residents) if(active.has(r.id) && cats.length<MAX) spawn(r,randomFloor(),'resting')
+  }
+
+  const mind=(c:Cat)=>minds.get(c.id)!
+  const seatOf=(perch:Perch,c:Cat)=>{
+    const slot=(reservations.get(perch.id)??[]).indexOf(c.id)
+    return {...perch.landing,x:perch.landing.x+(slot>0?.35:0)}
+  }
+  function reserve(perch:Perch,c:Cat) {
+    const list=reservations.get(perch.id)??[]
+    if(list.includes(c.id)) return true
+    if(list.length>=perch.capacity) return false
+    if(list.some(id=>(c.resident.affinity[id]??0)<.3)) return false
+    reservations.set(perch.id,[...list,c.id])
+    return true
+  }
+  function unreserve(perch:Perch|undefined,c:Cat) {
+    if(!perch) return
+    const list=(reservations.get(perch.id)??[]).filter(id=>id!==c.id)
+    list.length?reservations.set(perch.id,list):reservations.delete(perch.id)
   }
   function pose(c:Cat, activity:Activity, duration:number) {
     c.activity=activity; c.activityTime=0
-    minds.get(c.id)!.timer=duration
+    mind(c).timer=duration
   }
   function release(c:Cat,m:Mind) {
-    if(m.target && m.target!==m.sitting) reservations.delete(m.target.id)
+    if(m.target && m.target!==m.sitting) unreserve(m.target,c)
     m.target=undefined; m.path=[]; m.intent=undefined; m.steer=undefined
     if(ballOwner===c.id) ballOwner=''
   }
@@ -64,16 +99,19 @@ export function createSimulation(seed=7301,count=5) {
     return true
   }
   function apply(c:Cat,action:Action,p?:Target):boolean {
-    const m=minds.get(c.id)!
+    const m=mind(c)
     if(p && (!Number.isFinite(p.x)||!Number.isFinite(p.z))) return false
     let perch:Perch|undefined
     if(action==='perch'){
       perch=PERCHES.reduce((a,b)=>distance(a.landing,p??c)<distance(b.landing,p??c)?a:b)
-      if(reservations.has(perch.id) && reservations.get(perch.id)!==c.id) return false
+      const list=reservations.get(perch.id)??[]
+      if(!list.includes(c.id) && (list.length>=perch.capacity || list.some(id=>(c.resident.affinity[id]??0)<.3))) return false
     }
     if(m.jump){m.deferred={action,point:p}; return true}
     if(action==='pet') {
-      release(c,m); pose(c,'petting',2.6); return true
+      release(c,m); pose(c,'petting',2.6)
+      c.resident.needs.contact=clamp(c.resident.needs.contact-.4)
+      return true
     }
     if(m.sitting){
       if(perch===m.sitting) {pose(c,'perching',8); return true}
@@ -85,7 +123,7 @@ export function createSimulation(seed=7301,count=5) {
     }
     if(action==='perch' && perch) {
       if(!walk(c,m,perch.approach)) return false
-      reservations.set(perch.id,c.id); m.target=perch
+      reserve(perch,c); m.target=perch
       return true
     }
     if(action==='jump') {
@@ -104,21 +142,18 @@ export function createSimulation(seed=7301,count=5) {
       const spot=isWalkable(candidate)?candidate:{x:c.x,z:c.z}
       if(!walk(c,m,spot)) return false
       if(action==='ball'){
-        if(ballOwner) {
-          const old=minds.get(ballOwner)!
-          old.intent=undefined
-        }
+        if(ballOwner && minds.has(ballOwner)) minds.get(ballOwner)!.intent=undefined
         Object.assign(ball,{x:spot.x,z:spot.z,vx:0,vz:0,active:true})
         ballOwner=c.id; m.intent='play'
       } else {
         Object.assign(treat,{x:spot.x,z:spot.z,active:true})
         foodTime=12; m.intent='eat'
         // Two feeding spots leave space beside the resident that received the dish.
-        const others=cats.filter(o=>o!==c && !minds.get(o.id)!.sitting && !minds.get(o.id)!.jump)
-          .sort((a,b)=>minds.get(b.id)!.hunger-minds.get(a.id)!.hunger)
+        const others=cats.filter(o=>o!==c && !mind(o).sitting && !mind(o).jump)
+          .sort((a,b)=>b.resident.needs.hunger-a.resident.needs.hunger)
         for(const [i,o] of others.slice(0,2).entries()) {
-          const other=minds.get(o.id)!, slot={x:spot.x+(i===0?.48:-.48),z:spot.z+.23}
-          if(other.hunger>.55 && walk(o,other,slot)) other.intent='eat'
+          const other=mind(o), slot={x:spot.x+(i===0?.48:-.48),z:spot.z+.23}
+          if(o.resident.needs.hunger>.55 && walk(o,other,slot)) other.intent='eat'
         }
       }
       return true
@@ -130,24 +165,36 @@ export function createSimulation(seed=7301,count=5) {
   }
   function decide(c:Cat,m:Mind) {
     if(m.sitting){apply(c,'jump'); return}
-    const roll=random()
-    if(ball.active && !ballOwner && roll<.36 && Math.hypot(ball.vx,ball.vz)<.75 && walk(c,m,ball)){
-      m.intent='play'; ballOwner=c.id; return
+    const {needs:n,temperament:t}=c.resident
+    const free=PERCHES.filter(p=>!(reservations.get(p.id)?.length))
+    const scores:[Choice,number][]=[
+      ['rest',n.fatigue*(.5+t.lazy)],
+      ['groom',.25],
+      ['explore',n.curiosity*(1.5-t.lazy)],
+      ['perch',free.length?n.curiosity*(.5+t.lazy)*.8:-1],
+      ['play',ball.active&&!ballOwner&&Math.hypot(ball.vx,ball.vz)<.75?n.curiosity*(.5+t.playful):-1],
+      ['eat',treat.active?n.hunger*1.5:-1],
+    ]
+    for(const s of scores) s[1]+=(s[0]===m.last?-.3:0)+.15*random()
+    scores.sort((a,b)=>b[1]-a[1])
+    for(const [choice,score] of scores){
+      if(score<0) break
+      m.last=choice
+      if(choice==='rest'){pose(c,'resting',3+5*n.fatigue+random()*3);return}
+      if(choice==='groom'){pose(c,'grooming',2.8+random()*4);return}
+      if(choice==='explore'&&walk(c,m,randomFloor())) return
+      if(choice==='perch'&&apply(c,'perch',free[Math.floor(random()*free.length)].landing)) return
+      if(choice==='play'&&walk(c,m,ball)){m.intent='play';ballOwner=c.id;return}
+      if(choice==='eat'&&walk(c,m,{x:treat.x+(random()-.5)*.9,z:treat.z+.25})){m.intent='eat';return}
     }
-    if(roll<.2){
-      const free=PERCHES.filter(p=>!reservations.has(p.id))
-      const perch=free[Math.floor(random()*free.length)]
-      if(perch && apply(c,'perch',perch.landing)) return
-    }
-    if(roll<.56 && walk(c,m,randomFloor())) return
-    pose(c,roll<.76?'grooming':'resting',2.8+random()*5)
+    pose(c,'resting',2)
   }
   function arrive(c:Cat,m:Mind) {
-    if(m.target){beginJump(c,m,m.target.landing,m.target);return}
+    if(m.target){beginJump(c,m,seatOf(m.target,c),m.target);return}
     const intent=m.intent
     release(c,m)
     if(intent==='eat' && treat.active){
-      m.hunger=Math.max(0,m.hunger-.5)
+      c.resident.needs.hunger=clamp(c.resident.needs.hunger-.5)
       pose(c,'eating',3.2)
     } else if(intent==='play' && ball.active){
       if(distance(c,ball)>.38) {
@@ -159,7 +206,15 @@ export function createSimulation(seed=7301,count=5) {
       pose(c,'playing',1.45)
     } else pose(c,'resting',1.6+random()*2.5)
   }
+  function drift(c:Cat) {
+    const n=c.resident.needs, a=c.activity
+    n.hunger=clamp(n.hunger+TICK*.002)
+    n.contact=clamp(n.contact+TICK*.002)
+    n.fatigue=clamp(n.fatigue+TICK*(a==='resting'||a==='perching'?-.03:.003))
+    n.curiosity=clamp(n.curiosity+TICK*(a==='walking'||a==='running'||a==='playing'?-.02:.003))
+  }
   function tick() {
+    sim.time+=TICK
     if(treat.active && (foodTime-=TICK)<=0) treat.active=false
     if(ball.active){
       const x=ball.x+ball.vx*TICK,z=ball.z+ball.vz*TICK
@@ -172,8 +227,9 @@ export function createSimulation(seed=7301,count=5) {
     // Give right-of-way to a resident already in the same small floor cell.
     const occupied=new Set<number>()
     for(const c of cats){
-      const m=minds.get(c.id)!
-      c.activityTime+=TICK; m.timer-=TICK; m.hunger=Math.min(1,m.hunger+TICK*.0015)
+      const m=mind(c)
+      c.activityTime+=TICK; m.timer-=TICK
+      drift(c)
       if(m.jump){
         const j=m.jump, progress=Math.min(1,c.activityTime/j.duration)
         const t=Math.min(1,Math.max(0,(progress-.14)/.70))
@@ -181,7 +237,7 @@ export function createSimulation(seed=7301,count=5) {
         c.x=j.start.x+(j.end.x-j.start.x)*t; c.z=j.start.z+(j.end.z-j.start.z)*t
         c.y=j.start.y+(j.end.y-j.start.y)*t+2*t*(1-t)
         if(progress>=1){
-          if(m.sitting && m.sitting!==j.perch) reservations.delete(m.sitting.id)
+          if(m.sitting && m.sitting!==j.perch) unreserve(m.sitting,c)
           m.sitting=j.perch; m.target=undefined; m.jump=undefined
           pose(c,j.perch?'perching':'resting',j.perch?6+random()*7:2)
           const pending=m.deferred; m.deferred=undefined
@@ -215,16 +271,54 @@ export function createSimulation(seed=7301,count=5) {
       } else if(m.timer<=0) decide(c,m)
     }
   }
-  return {
-    cats,ball,treat,
-    command(id:string,action:Action,point?:Target) {
-      const c=cats.find(cat=>cat.id===id)
-      return c?apply(c,action,point):false
-    },
-    step(dt:number) {
-      if(!Number.isFinite(dt)||dt<=0) return
-      remainder+=dt
-      while(remainder+1e-10>=TICK){tick();remainder-=TICK}
-    }
+  function command(id:string,action:Action,point?:Target) {
+    const c=cats.find(cat=>cat.id===id)
+    return c?apply(c,action,point):false
   }
+  function step(dt:number) {
+    if(!Number.isFinite(dt)||dt<=0) return
+    remainder+=dt
+    while(remainder+1e-10>=TICK){tick();remainder-=TICK}
+  }
+  function sortCats() {
+    cats.sort((a,b)=>residents.indexOf(a.resident)-residents.indexOf(b.resident))
+  }
+  /** Readmit a known resident, or create a new one; walks in through the flap. */
+  function admit(id?:string):Cat|undefined {
+    if(cats.length>=MAX || (id && cats.some(c=>c.id===id))) return
+    let r=id?residents.find(r=>r.id===id):undefined
+    if(id && !r) return
+    if(!r){
+      r=createResident(seed+residents.length*7919,residents.length+5,new Set(residents.map(r=>r.id)))
+      residents.push(r)
+    }
+    const cat=spawn(r,{...FLAP},'walking',undefined,0)
+    walk(cat,mind(cat),{x:FLAP.x,z:FLAP.z+1.4})
+    sortCats(); sim.version++
+    return cat
+  }
+  /** Send a cat out through the flap; its profile stays in `residents`. */
+  function leave(id:string):boolean {
+    const c=cats.find(c=>c.id===id)
+    if(!c || cats.length<=1) return false
+    const m=mind(c)
+    release(c,m); unreserve(m.sitting,c); unreserve(m.jump?.perch,c)
+    cats.splice(cats.indexOf(c),1); minds.delete(id)
+    sim.version++
+    return true
+  }
+  function reorder(ids:string[]) {
+    const rank=(r:Resident)=>{const i=ids.indexOf(r.id);return i<0?ids.length:i}
+    const order=[...residents].sort((a,b)=>rank(a)-rank(b)||residents.indexOf(a)-residents.indexOf(b))
+    residents.splice(0,residents.length,...order)
+    sortCats(); sim.version++
+  }
+  function rename(id:string,name:string) {
+    const r=residents.find(r=>r.id===id)
+    if(!r) return
+    r.name=name
+    const c=cats.find(c=>c.id===id); if(c) c.name=name
+    sim.version++
+  }
+  return sim
 }

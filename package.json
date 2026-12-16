@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "A small interactive 3D cat café",
   "scripts": {
-    "test": "vitest run tests/simulation.test.ts",
+    "test": "vitest run",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",

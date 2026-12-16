@@ -55,7 +55,7 @@ const current = () => sim.cats.find(c => c.id === selected)!;
 const say = (text: string) => { feedback.textContent = text; };
 
 roster.innerHTML = sim.cats.map(c => `<li><button role="option" data-id="${c.id}">
-  <img alt="" src="${portrait(c.coat)}"><span>${c.name}</span></button></li>`).join('');
+  <img alt="" src="${portrait(c.resident.appearance.coat)}"><span>${c.name}</span></button></li>`).join('');
 roster.addEventListener('click', e => {
   const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-id]');
   if (b) select(b.dataset.id!);
@@ -67,7 +67,7 @@ function select(id: string) {
   if (following) stage.follow(true);
   const c = current();
   marker.textContent = c.name;
-  $('.who img').setAttribute('src', portrait(c.coat));
+  $('.who img').setAttribute('src', portrait(c.resident.appearance.coat));
   $('#name').textContent = c.name;
   $('#doing').textContent = activityText[c.activity];
   for (const b of roster.querySelectorAll<HTMLButtonElement>('[data-id]'))

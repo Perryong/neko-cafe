@@ -1,13 +1,15 @@
 export interface Point { x: number; z: number }
-export interface Perch { id: string; approach: Point; landing: Point & { y: number } }
+export interface Perch { id: string; approach: Point; landing: Point & { y: number }; capacity: 1 | 2; label: string }
 
 export const PERCHES: Perch[] = [
-  {id:'window-bed', approach:{x:-4.12,z:-1.45}, landing:{x:-5.1,y:1.05,z:-1.5}},
-  {id:'wall-shelf', approach:{x:-4.17,z:-1.85}, landing:{x:-4.95,y:2.05,z:-2.7}},
-  {id:'sofa', approach:{x:3.4,z:-1.73}, landing:{x:3.4,y:.78,z:-2.8}},
-  {id:'stool', approach:{x:2.7,z:1.97}, landing:{x:2.7,y:.85,z:1.1}},
-  {id:'coffee-table', approach:{x:-.1,z:1.55}, landing:{x:-.1,y:.66,z:.6}},
+  {id:'window-bed', approach:{x:-4.12,z:-1.45}, landing:{x:-5.1,y:1.05,z:-1.5}, capacity:2, label:'the window bed'},
+  {id:'wall-shelf', approach:{x:-4.17,z:-1.85}, landing:{x:-4.95,y:2.05,z:-2.7}, capacity:1, label:'the wall shelf'},
+  {id:'sofa', approach:{x:3.4,z:-1.73}, landing:{x:3.4,y:.78,z:-2.8}, capacity:2, label:'the sofa'},
+  {id:'stool', approach:{x:2.7,z:1.97}, landing:{x:2.7,y:.85,z:1.1}, capacity:1, label:'the stool'},
+  {id:'coffee-table', approach:{x:-.1,z:1.55}, landing:{x:-.1,y:.66,z:.6}, capacity:1, label:'the coffee table'},
 ]
+/** Cat flap on the back wall; admitted cats walk in from here. */
+export const FLAP: Point = {x:.95, z:-4.0}
 function box(id:string, minX:number,maxX:number,minZ:number,maxZ:number) {
   return {id,minX,maxX,minZ,maxZ}
 }

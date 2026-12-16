@@ -5,7 +5,7 @@ import { PERCHES, isWalkable, route } from '../src/layout'
 test('five recognizable residents explore, groom, rest and perch over three minutes', () => {
   const sim = createSimulation(42)
   expect(sim.cats.map(c => c.name)).toEqual(['Miso', 'Sesame', 'Mochi', 'Olive', 'Maple'])
-  expect(new Set(sim.cats.map(c => c.coat)).size).toBe(5)
+  expect(new Set(sim.cats.map(c => c.resident.appearance.coat)).size).toBe(5)
   const seen = new Set<string>()
   for (let i = 0; i < 1800; i++) {
     sim.step(.1)

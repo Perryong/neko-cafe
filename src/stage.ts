@@ -49,7 +49,7 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
   floorShadow.rotation.x=-Math.PI/2;floorShadow.position.y=-.44;floorShadow.receiveShadow=true;scene.add(floorShadow);
   const room=createRoom();scene.add(room);
   const cats=sim.cats.map(cat=>{
-    const group=createCat(cat.coat);
+    const group=createCat(cat.resident.appearance.coat);
     group.userData.catId=cat.id;
     scene.add(group);return group;
   });
