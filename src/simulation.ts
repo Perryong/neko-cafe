@@ -1,9 +1,10 @@
 import { distance, FLAP, isWalkable, PERCHES, route, type Perch, type Point } from './layout'
-import { addMoment, adjustAffinity, createResident, type Resident } from './residents'
+import { addMoment, adjustAffinity, createResident, favorites, type Resident } from './residents'
 
 export type Activity='walking'|'running'|'resting'|'grooming'|'perching'|'jumping'|'petting'|'eating'|'playing'
-  |'socializing'|'staring'|'swatting'|'chasing'
-export type Action='move'|'run'|'steer'|'perch'|'jump'|'pet'|'call'|'ball'|'treat'
+  |'socializing'|'staring'|'swatting'|'chasing'|'carrying'|'tugging'
+export type Action='move'|'run'|'steer'|'perch'|'jump'|'pet'|'call'|'ball'|'treat'|'toy'|'lure'
+export interface Toy { id:string; kind:'ball'|'plush'|'lure'; x:number; z:number; vx:number; vz:number; active:boolean; holder?:string; home:Point }
 export interface Cat extends Point {
   id:string; name:string; resident:Resident; y:number; heading:number; activity:Activity
   activityTime:number; jumpProgress:number
@@ -14,7 +15,7 @@ interface Command { action:Action; point?:Target }
 interface Jump { start:Point & {y:number}; end:Point & {y:number}; duration:number; perch?:Perch }
 interface Mind {
   path:Point[]; timer:number; target?:Perch; sitting?:Perch; jump?:Jump; deferred?:Command
-  intent?:'eat'|'play'; pace:number; steer?:Point; last?:Choice
+  intent?:'eat'|'play'|'toy'|'carry'|'lure'; toy?:Toy; tug?:{toy:Toy; other:Cat}; tries?:number; pace:number; steer?:Point; last?:Choice
   meet?:Encounter; perchedAt?:number
 }
 /** One encounter shared by both cats' minds. */
@@ -35,10 +36,14 @@ export function createSimulation(seed=7301, population:Population=5) {
   }
   const residents:Resident[]=[], cats:Cat[]=[], minds=new Map<string,Mind>()
   const reservations=new Map<string,string[]>()
-  const ball={x:1.64,z:1.78,vx:0,vz:0,active:false}
+  const toy=(id:string,kind:Toy['kind'],x:number,z:number,active:boolean):Toy=>({id,kind,x,z,vx:0,vz:0,active,home:{x,z}})
+  const ball=toy('ball','ball',1.64,1.78,false)
+  const toys=[ball,toy('fish','plush',-2.6,3.4,true),toy('mouse','plush',4.3,2.8,true),toy('lure','lure',0,3.6,false)]
+  const lure=toys[3]
+  let lureTime=0, lureCenter:Point={x:0,z:0}
   const treat={x:0,z:2.35,active:false}
   let foodTime=0, ballOwner=''
-  const sim={cats,residents,ball,treat,time:0,version:0,command,step,admit,leave,reorder,rename,meet}
+  const sim={cats,residents,ball,toys,treat,time:0,version:0,command,step,admit,leave,reorder,rename,meet,tidy,available}
 
   function spawn(r:Resident, at:Point, activity:Activity, sitting?:Perch, heading=random()*6.28) {
     const cat:Cat={id:r.id,name:r.name,resident:r,...at,y:sitting?.landing.y??0,heading,activity,activityTime:0,jumpProgress:0}
@@ -89,6 +94,8 @@ export function createSimulation(seed=7301, population:Population=5) {
     if(m.target && m.target!==m.sitting) unreserve(m.target,c)
     m.target=undefined; m.path=[]; m.intent=undefined; m.steer=undefined
     if(ballOwner===c.id) ballOwner=''
+    m.toy=undefined; m.tries=0
+    if(m.tug) endTug(m.tug.toy)
   }
   function beginJump(c:Cat,m:Mind,end:Jump['end'],perch?:Perch) {
     m.jump={start:{x:c.x,y:c.y,z:c.z},end,duration:.76+.16*Math.abs(c.y-end.y),perch}
@@ -144,6 +151,22 @@ export function createSimulation(seed=7301, population:Population=5) {
       pose(c,p.run?'running':'walking',.18)
       return true
     }
+    if(action==='toy') {
+      drop(c)
+      const free=toys.filter(t=>t.kind==='plush'&&t.active&&!t.holder).sort((a,b)=>distance(c,a)-distance(c,b))
+      return !!free[0] && fetch(c,m,free[0])
+    }
+    if(action==='lure') {
+      const ahead={x:c.x+Math.sin(c.heading),z:c.z+Math.cos(c.heading)}
+      lureCenter=isWalkable(ahead)?ahead:{x:c.x,z:c.z}
+      Object.assign(lure,{...lureCenter,active:true}); lureTime=8
+      for(const o of cats) {
+        const om=mind(o)
+        if(o===c || (o.resident.needs.curiosity>.4 && distance(o,lure)<5 && !om.jump && !om.sitting && !om.meet && !om.tug))
+          chaseLure(o,om)
+      }
+      return true
+    }
     if(action==='ball'||action==='treat') {
       const candidate=p??{x:c.x+.55*Math.sin(c.heading),z:c.z+.55*Math.cos(c.heading)}
       const spot=isWalkable(candidate)?candidate:{x:c.x,z:c.z}
@@ -172,6 +195,9 @@ export function createSimulation(seed=7301, population:Population=5) {
   }
   function decide(c:Cat,m:Mind) {
     if(m.sitting){apply(c,'jump'); return}
+    if(m.intent==='lure'){m.intent=undefined; if(lure.active){chaseLure(c,m);return}}
+    const fav=toys.find(t=>t.id===favorites(c.resident).toy)
+    if(fav && fav.active && !fav.holder && c.activity==='resting' && fetch(c,m,fav)) return
     const {needs:n,temperament:t}=c.resident
     const free=PERCHES.filter(p=>!(reservations.get(p.id)?.length))
     const scores:[Choice,number][]=[
@@ -200,6 +226,22 @@ export function createSimulation(seed=7301, population:Population=5) {
   }
   function arrive(c:Cat,m:Mind) {
     if(m.meet){advance(c,m.meet);return}
+    if(m.intent==='toy'&&m.toy){reachToy(c,m,m.toy);return}
+    if(m.intent==='carry'&&m.toy){
+      const t=m.toy
+      played(c,t)
+      m.intent=undefined; m.toy=undefined
+      // A cat keeps its favorite toy to sleep with; anything else is put down.
+      if(favorites(c.resident).toy!==t.id) drop(c)
+      pose(c,'resting',2+random()*3)
+      return
+    }
+    if(m.intent==='lure'){
+      m.intent=undefined
+      if(!lure.active){pose(c,'resting',1.5);return}
+      if(distance(c,lure)<.6){played(c,lure); pose(c,'playing',1.2); m.intent='lure'; return}
+      chaseLure(c,m); return
+    }
     if(m.target){beginJump(c,m,seatOf(m.target,c),m.target);return}
     const intent=m.intent
     release(c,m)
@@ -212,6 +254,7 @@ export function createSimulation(seed=7301, population:Population=5) {
       } else {
         const angle=c.heading+(random()-.5)*1.3
         ball.vx=Math.sin(angle)*2.4; ball.vz=Math.cos(angle)*2.4
+        played(c,ball)
       }
       pose(c,'playing',1.45)
     } else pose(c,'resting',1.6+random()*2.5)
@@ -233,6 +276,12 @@ export function createSimulation(seed=7301, population:Population=5) {
       if(isWalkable({x:ball.x,z})) ball.z=z
       else ball.vz*=-.65
       ball.vx*=.982; ball.vz*=.982
+    }
+    if(lure.active){
+      lureTime-=TICK
+      const t=8-lureTime, next={x:lureCenter.x+Math.sin(t*1.6),z:lureCenter.z+Math.sin(t*3.2)*.5}
+      if(isWalkable(next)) Object.assign(lure,next)
+      if(lureTime<=0) lure.active=false
     }
     // Give right-of-way to a resident already in the same small floor cell.
     const occupied=new Set<number>()
@@ -278,7 +327,12 @@ export function createSimulation(seed=7301, population:Population=5) {
         } else {
           c.x+=(next.x-c.x)*d/gap;c.z+=(next.z-c.z)*d/gap
         }
-      } else if(m.timer<=0) m.meet?advance(c,m.meet):decide(c,m)
+      } else if(m.timer<=0) m.tug?resolveTug(m.tug.toy):m.meet?advance(c,m.meet):decide(c,m)
+    }
+    // Held toys ride just ahead of the holder's mouth.
+    for(const t of toys) if(t.holder){
+      const h=cats.find(c=>c.id===t.holder)
+      if(h){t.x=h.x+.35*Math.sin(h.heading); t.z=h.z+.35*Math.cos(h.heading)}
     }
   }
   function command(id:string,action:Action,point?:Target) {
@@ -314,6 +368,8 @@ export function createSimulation(seed=7301, population:Population=5) {
     const m=mind(c)
     if(m.meet) cancelMeet(m.meet)
     if(m.sitting) finishPerch(c,m)
+    release(c,m)
+    for(const t of toys) if(t.holder===c.id) Object.assign(t,{holder:undefined,x:c.x,z:c.z})
     release(c,m); unreserve(m.sitting,c); unreserve(m.jump?.perch,c)
     cats.splice(cats.indexOf(c),1); minds.delete(id)
     sim.version++
@@ -413,6 +469,81 @@ export function createSimulation(seed=7301, population:Population=5) {
       m.meet=undefined
       if(!m.jump){release(c,m); pose(c,'resting',1.5)}
     }
+  }
+  /** A floor point at least 2.5 m away, so a carried toy travels far enough to be chased. */
+  function farFloor(c:Cat) {
+    let p=randomFloor()
+    for(let i=0;i<12 && distance(c,p)<2.5;i++) p=randomFloor()
+    return p
+  }
+  function drop(c:Cat) {for(const t of toys) if(t.holder===c.id) t.holder=undefined}
+  function played(c:Cat,t:Toy) {
+    const r=c.resident, n=r.toys[t.id]=(r.toys[t.id]??0)+1
+    if(n===2){note(c,`The ${t.id} is a favorite toy.`)}
+  }
+  /** Walk to a toy to pick it up, or to tug it from another cat. */
+  function fetch(c:Cat,m:Mind,t:Toy) {
+    const held=!!t.holder
+    if(!walk(c,m,t,held)) return false
+    m.intent='toy'; m.toy=t
+    return true
+  }
+  function reachToy(c:Cat,m:Mind,t:Toy) {
+    m.intent=undefined
+    const holder=t.holder?cats.find(o=>o.id===t.holder):undefined
+    if(!holder){
+      if(distance(c,t)>.5){ if((m.tries=(m.tries??0)+1)<4 && fetch(c,m,t)){m.tries++;return} pose(c,'resting',1.5); return }
+      drop(c); t.holder=c.id; m.toy=t; m.intent='carry'
+      if(walk(c,m,farFloor(c))){m.intent='carry'; m.toy=t; c.activity='carrying'; return}
+      pose(c,'resting',2); return
+    }
+    const hm=mind(holder)
+    if(holder===c || hm.jump || hm.sitting || hm.meet || hm.tug){pose(c,'resting',1.5);return}
+    if(distance(c,holder)>1.2){
+      const tries=(m.tries??0)+1
+      if(tries<6 && fetch(c,m,t)){m.tries=tries;return}
+      pose(c,'resting',1.5); return
+    }
+    // Tug of war: both pull until one lets go.
+    release(holder,hm)
+    face(c,holder); face(holder,c)
+    m.tug={toy:t,other:holder}; hm.tug={toy:t,other:c}
+    pose(c,'tugging',2.5); pose(holder,'tugging',2.5)
+  }
+  function resolveTug(t:Toy) {
+    const pair=cats.filter(c=>mind(c).tug?.toy===t)
+    if(pair.length<2){endTug(t);return}
+    const [a,b]=pair, pa=a.resident.temperament.playful+.1, pb=b.resident.temperament.playful+.1
+    const [winner,loser]=random()*(pa+pb)<pa?[a,b]:[b,a]
+    endTug(t)
+    t.holder=winner.id
+    const wm=mind(winner)
+    if(walk(winner,wm,farFloor(winner))){wm.intent='carry'; wm.toy=t; winner.activity='carrying'} else pose(winner,'resting',2)
+    pose(loser,'resting',2)
+    played(winner,t); played(loser,t)
+  }
+  function endTug(t:Toy) {
+    for(const c of cats){const m=mind(c); if(m.tug?.toy===t){m.tug=undefined; if(c.activity==='tugging') pose(c,'resting',1.5)}}
+  }
+  function chaseLure(c:Cat,m:Mind) {
+    const near={x:lure.x+(random()-.5)*.4,z:lure.z+(random()-.5)*.4}
+    if(walk(c,m,isWalkable(near)?near:lure,true)) m.intent='lure'
+    else pose(c,'resting',1)
+  }
+  /** Return every toy to its home and release all claims on them. */
+  function tidy() {
+    for(const t of toys) Object.assign(t,{...t.home,vx:0,vz:0,holder:undefined,active:t.kind==='plush'})
+    ballOwner=''
+    for(const c of cats){
+      const m=mind(c)
+      if(m.tug || m.intent==='toy'||m.intent==='carry'||m.intent==='lure'||m.intent==='play'){release(c,m); if(!m.jump) pose(c,'resting',1.5)}
+    }
+  }
+  function available(id:string):Partial<Record<Action,boolean>> {
+    const c=cats.find(c=>c.id===id)
+    if(!c) return {}
+    const air=!!mind(c).jump
+    return {toy:toys.some(t=>t.kind==='plush'&&t.active&&(!t.holder||t.holder===id)),pet:!air,treat:!air,ball:!air,lure:!air}
   }
   return sim
 }
