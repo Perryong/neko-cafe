@@ -9,6 +9,7 @@ import {PERCHES, isWalkable, type Point} from './layout';
 import {COATS, favorites, type Appearance, type Resident} from './residents';
 import {DEFAULT_SETTINGS, loadSave, openStorage, writeSave, type Settings} from './save';
 import {createAudio} from './audio';
+import {openViewer} from './viewer';
 import {WEATHERS} from './environment';
 
 const params = new URLSearchParams(location.search);
@@ -51,6 +52,7 @@ app.innerHTML = `
     <button id="residents-open">${icon('users')}<span>Residents</span></button>
     <button id="room-open">${icon('sun')}<span>Room</span></button>
     <button id="mute">${icon('volume-2')}<span>Mute</span></button>
+    <button id="viewer-open">${icon('clapperboard')}<span>Motion viewer</span></button>
     <button id="tidy">${icon('sparkles')}<span>Tidy</span></button>
     <button id="pause" aria-pressed="false">${icon('pause')}<span>Pause</span></button>
     <button id="speed" aria-label="Speed 1×">${icon('footprints')}<span>1×</span></button>
@@ -333,7 +335,7 @@ function setPaused(value: boolean) {
 }
 pauseButton.addEventListener('click', () => setPaused(!paused));
 window.addEventListener('keydown', e => {
-  if (dialog.open) return;
+  if (dialog.open || viewer) return;
   if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement)) {
     e.preventDefault(); setPaused(!paused);
   }
@@ -394,7 +396,19 @@ function showMute() {
 mute.addEventListener('click', () => { settings.muted = !settings.muted; audio.setMuted(settings.muted); showMute(); persist(); });
 showMute(); syncRoom();
 
+// --- Motion viewer: the café holds still underneath ---
+let viewer: ReturnType<typeof openViewer> | undefined;
+$('#viewer-open').addEventListener('click', () => {
+  // The modal viewer leaves selection, follow and camera untouched; only pause needs restoring.
+  const wasPaused = paused;
+  setPaused(true); stage.setActive(false);
+  viewer = openViewer(app, () => {
+    viewer = undefined;
+    setPaused(wasPaused); stage.setActive(true);
+  });
+});
+
 renderRoster();
 select(selected);
 // Test/benchmark hook.
-Object.assign(window, {neko: {sim, stage, audio, save: persist, state: () => ({paused, following, selected, speed})}});
+Object.assign(window, {neko: {sim, stage, audio, get viewer() { return viewer; }, save: persist, state: () => ({paused, following, selected, speed})}});

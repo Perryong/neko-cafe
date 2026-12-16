@@ -159,7 +159,7 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
   const side=new THREE.Vector3(),forward=new THREE.Vector3();
   let last=performance.now(),time=0;
   let simClock=0;
-  renderer.setAnimationLoop(now=>{
+  const loop=(now:number)=>{
     const dt=Math.min((now-last)/1000,.08);last=now;
     const right=Number(pressed.has('KeyD')||pressed.has('ArrowRight'))-Number(pressed.has('KeyA')||pressed.has('ArrowLeft'));
     const up=Number(pressed.has('KeyW')||pressed.has('ArrowUp'))-Number(pressed.has('KeyS')||pressed.has('ArrowDown'));
@@ -203,7 +203,8 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
     projected.set(active.x,active.y+1.17,active.z).project(camera);
     label.style.left=(projected.x*50+50)+'%';label.style.top=(50-projected.y*50)+'%';
     label.hidden=Math.abs(projected.x)>.96||Math.abs(projected.y)>.93;
-  });
+  };
+  renderer.setAnimationLoop(loop);
   return {
     select(id:string){selected=id;},
     follow(on:boolean){
@@ -215,6 +216,8 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
       camera.zoom=2.65;camera.updateProjectionMatrix();controls.update();
     },
     overview,setReduced(value:boolean){reduced=value;},
+    /** Stop or restart rendering, e.g. while the motion viewer has the screen. */
+    setActive(on:boolean){last=performance.now();renderer.setAnimationLoop(on?loop:null);},
     advanceClock(dt:number){simClock+=dt;},
     /** Fraction (0–1) of the canvas where a floor point appears. */
     toScreen(x:number,z:number){const v=new THREE.Vector3(x,0,z).project(camera);return {x:v.x/2+.5,y:.5-v.y/2};},

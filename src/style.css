@@ -124,3 +124,18 @@ dialog h2 { font: 800 1.3rem 'Nunito Variable', sans-serif; margin: 0; }
 #room select { font: inherit; padding: 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--paper); }
 #room .toggle { padding: 0 18px; font-size: .95rem; gap: 8px; color: inherit; }
 #room > :last-child { margin-bottom: 14px; }
+
+/* Motion viewer */
+dialog.viewer { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; border: 0; border-radius: 0; padding: 0; display: none; }
+dialog.viewer[open] { display: grid; grid-template-rows: auto 1fr auto; }
+.viewer .view { position: relative; min-height: 0; overflow: hidden; }
+.viewer .view canvas { display: block; width: 100%; height: 100%; }
+.viewer .legend, .viewer .angles { position: absolute; left: 14px; margin: 0; padding: 6px 10px; border-radius: 10px; background: #fffaf2e6; font-variant-numeric: tabular-nums; }
+.viewer .legend { top: 12px; letter-spacing: .04em; }
+.viewer .angles { top: 52px; }
+.viewer .controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--line); }
+.viewer .controls label:not(.toggle) { display: flex; gap: 6px; align-items: center; font-weight: 700; }
+.viewer select { font: inherit; padding: 6px 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--paper); }
+.viewer .scrub { flex: 1 1 180px; }
+.viewer .readout { min-width: 72px; font-variant-numeric: tabular-nums; }
+.viewer .toggle { font-size: .9rem; gap: 6px; color: inherit; }

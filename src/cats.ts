@@ -332,6 +332,11 @@ export function poseCat(group: THREE.Group, rawActivity: string, time: number, p
       pitch = -.12; tailSpeed = 4
       break
     }
+    case 'backscratch':
+      // Seated, one hind leg raised and scratching fast behind the shoulder.
+      bodyY = -.102; pitch = -.32; sit(); tailCurl = true; head = [.1, pawSide * .5, pawSide * .45]; earBack = .3; eyes = .3
+      set(false, pawSide, -1.25 + .22 * Math.sin(t * 22), -.9)
+      break
     case 'jumping': {
       const p = opts.progress ?? .5
       if (p < .14) { bodyY = -.13; pitch = -.05; for (const side of [-1, 1]) { set(true, side, -.25); set(false, side, -1.1, .6) } }
