@@ -12,6 +12,12 @@ export const PERCHES: Perch[] = [
 export const WINDOW_SPOT: Point = {x:-4.15, z:-0.25}
 /** Opening of the enclosed cubby where frightened cats hide. */
 export const HIDE_SPOT: Point = {x:-4.1, z:3.0}
+/** Floor beside the scratching post. */
+export const POST_SPOT: Point = {x:-4.3, z:1.3}
+/** Inside the cubby; reached by a short slide from HIDE_SPOT, not by routing. */
+export const BOX_INSIDE: Point = {x:-5.1, z:3.0}
+export const LITTER_SPOT: Point = {x:4.7, z:3.6}
+export const WATER_SPOT: Point = {x:-2.8, z:-1.45}
 /** Cat flap on the back wall; admitted cats walk in from here. */
 export const FLAP: Point = {x:.95, z:-4.0}
 function box(id:string, minX:number,maxX:number,minZ:number,maxZ:number) {

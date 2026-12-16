@@ -16,7 +16,7 @@ const storage = dev ? null : openStorage();
 const loaded = dev ? {status: 'fresh' as const, data: undefined} : loadSave(storage);
 const seed = Number(params.get('seed')) || 7301;
 const sim = createSimulation(seed, loaded.data
-  ? {residents: loaded.data.residents, active: loaded.data.active}
+  ? {residents: loaded.data.residents, active: loaded.data.active, torn: loaded.data.world.torn}
   : Number(params.get('cats')) || 5);
 const app = document.querySelector<HTMLDivElement>('#app')!;
 
@@ -97,7 +97,7 @@ function persist() {
   savedVersion = sim.version; lastSave = performance.now();
   const ok = writeSave(storage, {
     version: 1, active: sim.cats.map(c => c.id), residents: sim.residents,
-    settings: {speed, reduced: reduced.checked},
+    settings: {speed, reduced: reduced.checked}, world: {torn: [...sim.torn]},
   });
   if (!ok) warn(unavailable, false);
 }

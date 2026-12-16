@@ -14,7 +14,7 @@ function sample(): SaveData {
   const residents = [0, 1, 2, 3, 4].map(i => { const r = createResident(3, i, taken); taken.add(r.id); return r })
   residents[0].affinity[residents[1].id] = .4
   addMoment(residents[0], 12, 'Groomed Sesame.')
-  return { version: 1, active: residents.map(r => r.id), residents, settings: { speed: 1, reduced: false } }
+  return { version: 1, active: residents.map(r => r.id), residents, settings: { speed: 1, reduced: false }, world: { torn: [] } }
 }
 
 test('round trip', () => {
@@ -85,4 +85,18 @@ test('an unreadable or newer save is backed up before anything overwrites it', (
   s.setItem(SAVE_KEY, newer)
   loadSave(s)
   expect(s.getItem(BACKUP_KEY)).toBe(newer)
+})
+
+test('world round trip and repair', () => {
+  const s = memory(), data = sample() as any
+  data.world = { torn: ['fish', 'ghost'] }
+  s.setItem(SAVE_KEY, JSON.stringify(data))
+  const loaded = loadSave(s)
+  expect(loaded.status).toBe('recovered')
+  expect(loaded.data!.world).toEqual({ torn: ['fish'] })
+  delete data.world
+  s.setItem(SAVE_KEY, JSON.stringify(data))
+  const plain = loadSave(s)
+  expect(plain.status).toBe('ok')
+  expect(plain.data!.world).toEqual({ torn: [] })
 })

@@ -1,4 +1,4 @@
-import { distance, FLAP, HIDE_SPOT, isWalkable, PERCHES, route, WINDOW_SPOT, type Perch, type Point } from './layout'
+import { BOX_INSIDE, distance, FLAP, HIDE_SPOT, isWalkable, LITTER_SPOT, PERCHES, POST_SPOT, route, WATER_SPOT, WINDOW_SPOT, type Perch, type Point } from './layout'
 import { createEnvironment, type EnvSettings } from './environment'
 import { addMoment, adjustAffinity, createResident, favorites, type Resident } from './residents'
 
@@ -6,25 +6,27 @@ export type Activity='walking'|'running'|'resting'|'grooming'|'perching'|'jumpin
   |'socializing'|'staring'|'swatting'|'chasing'|'carrying'|'tugging'
   |'sunbathing'|'watching'|'hiding'|'scratching'|'boxed'|'litter'|'drinking'|'stretching'|'kneading'
 export type Action='move'|'run'|'steer'|'perch'|'jump'|'pet'|'call'|'ball'|'treat'|'toy'|'lure'
+export interface Prop { id:'cup'|'yarn'|'plant'; state:'shelf'|'broken'|'rolling'|'spilled'; x:number; y:number; z:number; vx:number; vz:number; home:{x:number;y:number;z:number} }
+export interface Mark { x:number; y:number; z:number; age:number }
 export interface Toy { id:string; kind:'ball'|'plush'|'lure'; x:number; z:number; vx:number; vz:number; active:boolean; holder?:string; home:Point }
 export interface Cat extends Point {
   id:string; name:string; resident:Resident; y:number; heading:number; activity:Activity
   activityTime:number; jumpProgress:number; variant:0|1|2
 }
 type Target=Point & {run?:boolean}
-type Choice='rest'|'groom'|'explore'|'perch'|'play'|'eat'|'social'|'sunbathe'|'watch'|'zoomies'
+type Choice='rest'|'groom'|'explore'|'perch'|'play'|'eat'|'social'|'sunbathe'|'watch'|'zoomies'|'scratch'|'box'|'litter'|'drink'
 interface Command { action:Action; point?:Target }
 interface Jump { start:Point & {y:number}; end:Point & {y:number}; duration:number; perch?:Perch }
 interface Mind {
   path:Point[]; timer:number; target?:Perch; sitting?:Perch; jump?:Jump; deferred?:Command
   intent?:'eat'|'play'|'toy'|'carry'|'lure'; toy?:Toy; tug?:{toy:Toy; other:Cat}; tries?:number; pace:number; steer?:Point; last?:Choice
-  meet?:Encounter; perchedAt?:number
+  meet?:Encounter; perchedAt?:number; knocked?:boolean; ateAt?:number
   /** Walk somewhere, then hold this activity for a while. */
   goal?:{activity:Activity; duration:number}
 }
 /** One encounter shared by both cats' minds. */
 interface Encounter { a:Cat; b:Cat; phase:'approach'|'groom'|'chase'|'stare'|'swat'; arrived:number }
-export type Population = number | { residents: Resident[]; active: string[] }
+export type Population = number | { residents: Resident[]; active: string[]; torn?: string[] }
 const TICK=1/60, MAX=100
 const starts=[{x:-1.7,z:1.95},{x:1.24,z:-.65},{x:.85,z:2.75},{x:-5.1,z:-1.5},{x:3.8,z:.08}]
 const clamp=(v:number)=>Math.max(0,Math.min(1,v))
@@ -46,13 +48,25 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
   const ball=toy('ball','ball',1.64,1.78,false)
   const toys=[ball,toy('fish','plush',-2.6,3.4,true),toy('mouse','plush',4.3,2.8,true),toy('lure','lure',0,3.6,false)]
   const lure=toys[3]
+  const torn:string[]=[]
+  function tear(id:string) {
+    const whole=toys.find(t=>t.id===id)
+    if(!whole || torn.includes(id)) return
+    torn.push(id)
+    const piece=toy(id+'-tail','plush',whole.home.x+.55,whole.home.z,true)
+    toys.push(piece)
+    return piece
+  }
+  const shelfProp=(id:Prop['id'],x:number,z:number):Prop=>({id,state:'shelf',x,y:2.08,z,vx:0,vz:0,home:{x,y:2.08,z}})
+  const props=[shelfProp('cup',-5.15,-2.35),shelfProp('yarn',-5.15,-3.0),shelfProp('plant',-4.85,-3.15)]
+  const marks:Mark[]=[]
   let lureTime=0, lureCenter:Point={x:0,z:0}
   const treat={x:0,z:2.35,active:false}
   let foodTime=0, ballOwner=''
   // Without settings the room sits in a neutral, fixed daytime so runs are repeatable.
   const env=createEnvironment(seed,{time:'manual',hour:10,weather:'cloudy',lights:true,...envSettings})
   let thunderSeen=0
-  const sim={env,cats,residents,ball,toys,treat,time:0,version:0,command,step,admit,leave,reorder,rename,meet,tidy,available}
+  const sim={env,cats,residents,ball,toys,props,marks,torn,quiet:false,treat,time:0,version:0,command,step,admit,leave,reorder,rename,meet,tidy,available}
 
   function spawn(r:Resident, at:Point, activity:Activity, sitting?:Perch, heading=random()*6.28) {
     const cat:Cat={id:r.id,name:r.name,resident:r,...at,y:sitting?.landing.y??0,heading,activity,activityTime:0,jumpProgress:0,variant:0}
@@ -75,6 +89,7 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
     const active=new Set(population.active)
     // Reload into safe resting positions on the floor.
     for(const r of residents) if(active.has(r.id) && cats.length<MAX) spawn(r,randomFloor(),'resting')
+    for(const id of population.torn??[]) tear(id)
   }
 
   const mind=(c:Cat)=>minds.get(c.id)!
@@ -117,6 +132,8 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
     pose(c,'jumping',m.jump.duration)
   }
   function walk(c:Cat,m:Mind,end:Point,fast=false) {
+    // A cat dozing inside the cubby slides back out to its opening first.
+    if(c.y===0 && !isWalkable(c)) Object.assign(c,HIDE_SPOT)
     const path=route(c,end)
     if(!path.length) return false
     release(c,m); m.path=path
@@ -207,7 +224,12 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
     return walk(c,m,next,action==='run' || action==='call')
   }
   function decide(c:Cat,m:Mind) {
-    if(m.sitting){apply(c,'jump'); return}
+    if(m.sitting){
+      if(c.activity==='kneading'){pose(c,'perching',6+random()*7);return}
+      apply(c,'jump'); return
+    }
+    if(c.activity==='boxed') Object.assign(c,HIDE_SPOT)
+    if(c.activity==='resting' && c.activityTime>=4 && random()<.5){pose(c,'stretching',1.4);return}
     if(m.intent==='lure'){m.intent=undefined; if(lure.active){chaseLure(c,m);return}}
     const fav=toys.find(t=>t.id===favorites(c.resident).toy)
     if(fav && fav.active && !fav.holder && c.activity==='resting' && fetch(c,m,fav)) return
@@ -225,13 +247,22 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
       ['sunbathe',patch?.35+n.fatigue*.6:-1],
       ['watch',wet?n.curiosity*.9:-1],
       ['zoomies',env.dark()?n.curiosity*.6:-1],
+      ['scratch',n.curiosity*.4],
+      ['box',n.fatigue*.5*(.5+t.lazy)],
+      ['litter',m.ateAt!==undefined&&sim.time-m.ateAt<60?.6:.05],
+      ['drink',n.hunger*.5],
     ]
-    for(const s of scores) s[1]+=(s[0]===m.last?-.3:0)+.15*random()
+    // Quiet cats rest more; their walking speed is unchanged.
+    const restful:Choice[]=['rest','box','sunbathe'], linger=sim.quiet?1.5:1
+    for(const s of scores){
+      if(sim.quiet && s[1]>0) s[1]*=restful.includes(s[0])?1.6:.6
+      s[1]+=(s[0]===m.last?-.3:0)+.15*random()
+    }
     scores.sort((a,b)=>b[1]-a[1])
     for(const [choice,score] of scores){
       if(score<0) break
       m.last=choice
-      if(choice==='rest'){pose(c,'resting',3+5*n.fatigue+random()*3);return}
+      if(choice==='rest'){pose(c,'resting',(3+5*n.fatigue+random()*3)*linger);return}
       if(choice==='groom'){pose(c,'grooming',2.8+random()*4);return}
       if(choice==='explore'&&walk(c,m,randomFloor())) return
       if(choice==='perch'&&apply(c,'perch',free[Math.floor(random()*free.length)].landing)) return
@@ -239,17 +270,28 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
       if(choice==='social'&&socialTarget(c)&&meet(c.id,socialTarget(c)!.id)) return
       if(choice==='sunbathe'&&patch){
         const a=random()*6.28, d=random()*patch.radius*.6, spot={x:patch.x+Math.sin(a)*d,z:patch.z+Math.cos(a)*d}
-        if(goTo(c,m,isWalkable(spot)?spot:patch,'sunbathing',6+random()*6)) return
+        if(goTo(c,m,isWalkable(spot)?spot:patch,'sunbathing',(6+random()*6)*linger)) return
       }
       if(choice==='watch'&&goTo(c,m,WINDOW_SPOT,'watching',5+random()*5)) return
       if(choice==='zoomies'&&walk(c,m,farFloor(c),true)) return
+      if(choice==='scratch'&&goTo(c,m,POST_SPOT,'scratching',3)) return
+      if(choice==='box'&&goTo(c,m,HIDE_SPOT,'boxed',(6+random()*6)*linger)) return
+      if(choice==='litter'&&goTo(c,m,LITTER_SPOT,'litter',4)){m.ateAt=undefined;return}
+      if(choice==='drink'&&goTo(c,m,WATER_SPOT,'drinking',3)) return
       if(choice==='eat'&&walk(c,m,{x:treat.x+(random()-.5)*.9,z:treat.z+.25})){m.intent='eat';return}
     }
     pose(c,'resting',2)
   }
   function arrive(c:Cat,m:Mind) {
     if(m.meet){advance(c,m.meet);return}
-    if(m.goal){const g=m.goal; m.goal=undefined; pose(c,g.activity,g.duration); return}
+    if(m.goal){
+      const g=m.goal; m.goal=undefined
+      pose(c,g.activity,g.duration)
+      if(g.activity==='boxed') Object.assign(c,BOX_INSIDE)
+      if(g.activity==='scratching') marks.push({x:-4.62,y:.35+random()*.7,z:1.1+random()*.4,age:0})
+      if(g.activity==='drinking') c.resident.needs.hunger=clamp(c.resident.needs.hunger-.15)
+      return
+    }
     if(m.intent==='toy'&&m.toy){reachToy(c,m,m.toy);return}
     if(m.intent==='carry'&&m.toy){
       const t=m.toy
@@ -271,7 +313,7 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
     release(c,m)
     if(intent==='eat' && treat.active){
       c.resident.needs.hunger=clamp(c.resident.needs.hunger-.5)
-      pose(c,'eating',3.2)
+      pose(c,'eating',3.2); m.ateAt=sim.time
     } else if(intent==='play' && ball.active){
       if(distance(c,ball)>.38) {
         if(walk(c,m,ball)){m.intent='play'; ballOwner=c.id;return}
@@ -317,6 +359,13 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
     sim.time+=TICK
     env.step(TICK)
     if(env.thunder!==thunderSeen){thunderSeen=env.thunder; hideFromThunder()}
+    for(let i=marks.length-1;i>=0;i--) if((marks[i].age+=TICK)>90) marks.splice(i,1)
+    for(const p of props) if(p.state==='rolling'){
+      const x=p.x+p.vx*TICK, z=p.z+p.vz*TICK
+      if(isWalkable({x,z:p.z})) p.x=x; else p.vx*=-.6
+      if(isWalkable({x:p.x,z})) p.z=z; else p.vz*=-.6
+      p.vx*=.985; p.vz*=.985
+    }
     if(treat.active && (foodTime-=TICK)<=0) treat.active=false
     if(ball.active){
       const x=ball.x+ball.vx*TICK,z=ball.z+ball.vz*TICK
@@ -339,6 +388,10 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
       c.activityTime+=TICK; m.timer-=TICK
       drift(c)
       if(!m.jump && !stillValid(c)){release(c,m); pose(c,'resting',1.5)}
+      if(m.sitting?.id==='wall-shelf' && c.activity==='perching' && !m.knocked && m.perchedAt!==undefined && sim.time-m.perchedAt>2){
+        m.knocked=true
+        if(random()<.5) knock(c)
+      }
       if(m.jump){
         const j=m.jump, progress=Math.min(1,c.activityTime/j.duration)
         const t=Math.min(1,Math.max(0,(progress-.14)/.70))
@@ -348,7 +401,9 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
         if(progress>=1){
           if(m.sitting && m.sitting!==j.perch) unreserve(m.sitting,c)
           m.sitting=j.perch; m.target=undefined; m.jump=undefined; m.perchedAt=sim.time
-          pose(c,j.perch?'perching':'resting',j.perch?6+random()*7:2)
+          m.knocked=false
+          if(j.perch?.capacity===2) pose(c,'kneading',2)
+          else pose(c,j.perch?'perching':'resting',j.perch?6+random()*7:2)
           const pending=m.deferred; m.deferred=undefined
           if(pending) apply(c,pending.action,pending.point)
         }
@@ -561,6 +616,18 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
     m.tug={toy:t,other:holder}; hm.tug={toy:t,other:c}
     pose(c,'tugging',2.5); pose(holder,'tugging',2.5)
   }
+  /** Bat one shelf object onto the floor; each kind lands differently. */
+  function knock(c:Cat) {
+    const onShelf=props.filter(p=>p.state==='shelf')
+    if(!onShelf.length) return
+    const p=onShelf[Math.floor(random()*onShelf.length)]
+    pose(c,'swatting',.8)
+    Object.assign(p,{x:-4.2,y:0,z:p.home.z})
+    if(p.id==='cup') p.state='broken'
+    if(p.id==='plant') p.state='spilled'
+    if(p.id==='yarn'){p.state='rolling'; p.vx=1.6+random(); p.vz=(random()-.5)*1.2}
+    note(c,`Knocked the ${p.id} off the shelf.`)
+  }
   function resolveTug(t:Toy) {
     const pair=cats.filter(c=>mind(c).tug?.toy===t)
     if(pair.length<2){endTug(t);return}
@@ -572,6 +639,12 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
     if(walk(winner,wm,farFloor(winner))){wm.intent='carry'; wm.toy=t; winner.activity='carrying'} else pose(winner,'resting',2)
     pose(loser,'resting',2)
     played(winner,t); played(loser,t)
+    // An intact plush can rip: each cat keeps a piece.
+    if(t.kind==='plush' && !t.id.endsWith('-tail') && !torn.includes(t.id) && random()<.35){
+      const piece=tear(t.id)!
+      Object.assign(piece,{x:loser.x,z:loser.z,holder:loser.id})
+      note(winner,`Tore the ${t.id} in a tug with ${loser.name}.`); note(loser,`Tore the ${t.id} in a tug with ${winner.name}.`)
+    }
   }
   function endTug(t:Toy) {
     for(const c of cats){const m=mind(c); if(m.tug?.toy===t){m.tug=undefined; if(c.activity==='tugging') pose(c,'resting',1.5)}}
@@ -584,6 +657,7 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
   /** Return every toy to its home and release all claims on them. */
   function tidy() {
     for(const t of toys) Object.assign(t,{...t.home,vx:0,vz:0,holder:undefined,active:t.kind==='plush'})
+    for(const p of props) Object.assign(p,{...p.home,vx:0,vz:0,state:'shelf'})
     ballOwner=''
     for(const c of cats){
       const m=mind(c)

@@ -5,7 +5,8 @@ export const SAVE_VERSION = 1
 /** The raw text of any save that needed repair, kept before it can be overwritten. */
 export const BACKUP_KEY = 'neko-cafe/save-backup'
 export interface Settings { speed: 1 | 0.5 | 0.25; reduced: boolean }
-export interface SaveData { version: 1; active: string[]; residents: Resident[]; settings: Settings }
+export interface World { torn: string[] }
+export interface SaveData { version: 1; active: string[]; residents: Resident[]; settings: Settings; world: World }
 export type SaveStatus = 'fresh' | 'ok' | 'recovered' | 'unavailable'
 
 export function openStorage(): Storage | null {
@@ -86,5 +87,9 @@ function read(storage: Storage): { data?: SaveData; status: SaveStatus } {
     speed: fix(s.speed, [1, .5, .25].includes(s.speed) ? s.speed : 1),
     reduced: fix(s.reduced, s.reduced === true),
   }
-  return { data: { version: 1, active, residents, settings }, status: repaired ? 'recovered' : 'ok' }
+  const PLUSH = ['fish', 'mouse']
+  const tornRaw: unknown[] = Array.isArray(raw.world?.torn) ? raw.world.torn : raw.world === undefined ? [] : fix(raw.world?.torn, [])
+  const torn = [...new Set(tornRaw.filter((t): t is string => typeof t === 'string' && PLUSH.includes(t)))]
+  if (torn.length !== tornRaw.length) repaired = true
+  return { data: { version: 1, active, residents, settings, world: { torn } }, status: repaired ? 'recovered' : 'ok' }
 }
