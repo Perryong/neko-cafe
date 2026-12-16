@@ -1,10 +1,15 @@
 import { COATS, type Resident } from './residents'
+import { WEATHERS, type TimeMode, type Weather } from './environment'
 
 export const SAVE_KEY = 'neko-cafe/save'
 export const SAVE_VERSION = 1
 /** The raw text of any save that needed repair, kept before it can be overwritten. */
 export const BACKUP_KEY = 'neko-cafe/save-backup'
-export interface Settings { speed: 1 | 0.5 | 0.25; reduced: boolean }
+export interface Settings {
+  speed: 1 | 0.5 | 0.25; reduced: boolean
+  time: TimeMode; hour: number; weather: Weather; lights: boolean; quiet: boolean; muted: boolean
+}
+export const DEFAULT_SETTINGS: Settings = { speed: 1, reduced: false, time: 'local', hour: 12, weather: 'clear', lights: true, quiet: false, muted: false }
 export interface World { torn: string[] }
 export interface SaveData { version: 1; active: string[]; residents: Resident[]; settings: Settings; world: World }
 export type SaveStatus = 'fresh' | 'ok' | 'recovered' | 'unavailable'
@@ -83,9 +88,17 @@ function read(storage: Storage): { data?: SaveData; status: SaveStatus } {
   if (active.length !== listed.length) repaired = true
   if (!active.length) active = [residents[0].id]
   const s = raw.settings ?? {}
+  // Fields added after a save was written take their defaults without counting as a repair.
+  const added = <T>(v: unknown, ok: boolean, fallback: T): T => v === undefined ? fallback : ok ? v as T : fix(v as T, fallback)
   const settings: Settings = {
     speed: fix(s.speed, [1, .5, .25].includes(s.speed) ? s.speed : 1),
     reduced: fix(s.reduced, s.reduced === true),
+    time: added(s.time, ['local', 'manual', 'accelerated'].includes(s.time), DEFAULT_SETTINGS.time),
+    hour: s.hour === undefined ? DEFAULT_SETTINGS.hour : unit(s.hour, 0, 24, 12),
+    weather: added(s.weather, WEATHERS.includes(s.weather), DEFAULT_SETTINGS.weather),
+    lights: added(s.lights, typeof s.lights === 'boolean', true),
+    quiet: added(s.quiet, typeof s.quiet === 'boolean', false),
+    muted: added(s.muted, typeof s.muted === 'boolean', false),
   }
   const PLUSH = ['fish', 'mouse']
   const tornRaw: unknown[] = Array.isArray(raw.world?.torn) ? raw.world.torn : raw.world === undefined ? [] : fix(raw.world?.torn, [])

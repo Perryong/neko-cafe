@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {createRoom} from './room';
 import {createCat,poseCat} from './cats';
+import {createWorldView} from './world-view';
 import {PERCHES} from './layout';
 import type {Point} from './layout';
 import type {createSimulation} from './simulation';
@@ -40,11 +41,7 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
     camera.zoom=1;camera.updateProjectionMatrix();controls.update();
   }
   overview();
-  scene.add(new THREE.HemisphereLight(0xfff6e5,0xd0b89c,2.0));
-  const sun=new THREE.DirectionalLight(0xffecd0,3.1);sun.position.set(3,13,6);
-  sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);
-  Object.assign(sun.shadow.camera,{left:-10,right:10,top:10,bottom:-10,near:1,far:35});
-  sun.shadow.normalBias=.028;sun.shadow.bias=-.00018;scene.add(sun);
+  const world=createWorldView(scene,renderer,sim);
   const floorShadow=new THREE.Mesh(new THREE.PlaneGeometry(100,100),new THREE.ShadowMaterial({color:0x796443,opacity:.22}));
   floorShadow.rotation.x=-Math.PI/2;floorShadow.position.y=-.44;floorShadow.receiveShadow=true;scene.add(floorShadow);
   const room=createRoom();scene.add(room);
@@ -185,7 +182,12 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
       const h=t.holder?sim.cats.find(c=>c.id===t.holder):undefined;
       g.position.set(t.x,h?h.y+.42:t.kind==='lure'?.12+.06*Math.sin(time*9):.1,t.z);
       g.rotation.y=h?h.heading:t.x*.7+t.z;
+      // A torn plush keeps only its front half.
+      if(t.kind==='plush') g.scale.z=world.torn(t.id)?.6:1;
     }
+    // Outdoor shadow fades with the daylight that casts it.
+    floorShadow.material.opacity=.22*Math.min(1,sim.env.daylight()*1.6);
+    world.update(time,camera,sim.cats.map(c=>({id:c.id,group:meshes.get(c.id)!.group,heading:c.heading})));
     const active=sim.cats.find(c=>c.id===selected)??sim.cats[0];
     marker.position.set(active.x,active.y+.023,active.z);
     if(following){
@@ -217,6 +219,7 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
     /** Fraction (0–1) of the canvas where a floor point appears. */
     toScreen(x:number,z:number){const v=new THREE.Vector3(x,0,z).project(camera);return {x:v.x/2+.5,y:.5-v.y/2};},
     visible(){return sim.cats.filter(c=>{const v=new THREE.Vector3(c.x,c.y+.4,c.z).project(camera);return Math.abs(v.x)<=1&&Math.abs(v.y)<=1;}).length;},
+    look:()=>world.look(),
     stats(){return {cats:meshes.size,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};}
   };
 }
