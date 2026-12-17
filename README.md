@@ -1,5 +1,7 @@
 # Neko Café
 
+**Play it:** https://perryong.github.io/neko-cafe/
+
 A small browser café with autonomous cats you can watch, follow, pet, feed and play with. Residents have needs, temperaments, friendships and journals, and the household is saved in your browser.
 
 ```sh
@@ -11,7 +13,9 @@ npm run build      # static site in dist/, plus dist/neko-cafe.html
 npm run build:offline  # only the single-file build
 ```
 
-**Offline copy:** `dist/neko-cafe.html` is the whole café in one file (about 0.94 MB: code, styles and fonts inlined). Open it in Chrome or Edge straight from disk — no server or network needed. Saves are kept per file location in that browser. Third-party licenses are in `THIRD_PARTY_NOTICES.md` and in a comment at the top of the file.
+**Offline copy:** use **Download offline copy** on the site, or build it: `dist/neko-cafe.html` is the whole café in one file (about 0.94 MB: code, styles and fonts inlined). Open it in Chrome or Edge straight from disk — no server or network needed. Saves are kept per file location in that browser. Third-party licenses are in `THIRD_PARTY_NOTICES.md` and in a comment at the top of the file.
+
+**Hosting:** every push to `main` runs the tests and publishes `dist/` to GitHub Pages (`.github/workflows/pages.yml`).
 
 URL options: `?cats=100` (stress population, 1–100; does not load or save), `?seed=42`.
 

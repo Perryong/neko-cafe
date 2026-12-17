@@ -21,13 +21,15 @@ interface Mind {
   path:Point[]; timer:number; target?:Perch; sitting?:Perch; jump?:Jump; deferred?:Command
   intent?:'eat'|'play'|'toy'|'carry'|'lure'; toy?:Toy; tug?:{toy:Toy; other:Cat}; tries?:number; pace:number; steer?:Point; last?:Choice
   meet?:Encounter; perchedAt?:number; knocked?:boolean; ateAt?:number
+  /** When the player last gave this cat a command; thunder leaves it alone for a while. */
+  commandedAt?:number
   /** Walk somewhere, then hold this activity for a while. */
   goal?:{activity:Activity; duration:number}
 }
 /** One encounter shared by both cats' minds. */
 interface Encounter { a:Cat; b:Cat; phase:'approach'|'groom'|'chase'|'stare'|'swat'; arrived:number }
 export type Population = number | { residents: Resident[]; active: string[]; torn?: string[] }
-const TICK=1/60, MAX=100
+const TICK=1/60, MAX=100, COMMAND_GRACE=10
 const starts=[{x:-1.7,z:1.95},{x:1.24,z:-.65},{x:.85,z:2.75},{x:-5.1,z:-1.5},{x:3.8,z:.08}]
 const clamp=(v:number)=>Math.max(0,Math.min(1,v))
 /** Offsets for cats sharing a room spot; +x leads into the room from the left wall. */
@@ -371,6 +373,7 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
     for(const c of cats){
       const m=mind(c)
       if(m.jump||m.meet||m.tug) continue
+      if(m.commandedAt!==undefined && sim.time-m.commandedAt<COMMAND_GRACE) continue
       if(random()>=.35+.4*(1-c.resident.temperament.social)) continue
       if(m.sitting){pose(c,'hiding',6);continue}
       const p=spotFor(c,'hiding',HIDE_SPOT,SLOTS.length)
@@ -465,7 +468,9 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
   }
   function command(id:string,action:Action,point?:Target) {
     const c=cats.find(cat=>cat.id===id)
-    return c?apply(c,action,point):false
+    if(!c||!apply(c,action,point)) return false
+    mind(c).commandedAt=sim.time
+    return true
   }
   function step(dt:number) {
     if(!Number.isFinite(dt)||dt<=0) return

@@ -87,3 +87,25 @@ test('environment changes release weather behaviors', () => {
   sim.step(.1)
   expect(watcher.activity).not.toBe('watching')
 })
+
+test('thunder leaves a just-commanded cat alone', () => {
+  const sim = createSimulation(3, 5, { time: 'manual', hour: 12, weather: 'stormy' })
+  for (const c of sim.cats) c.resident.temperament.social = 0
+  for (let i = 0; i < 20; i++) sim.step(.1)
+  const cat = sim.cats[0], goal = { x: cat.x + 1.2, z: cat.z }
+  expect(sim.command(cat.id, 'move', goal)).toBe(true)
+  sim.step(.5)
+  for (let i = 0; i < 6; i++) { sim.env.strike(); sim.step(.1) }
+  let hid = false, closest = Infinity
+  for (let i = 0; i < 60; i++) {
+    sim.step(.1)
+    if (cat.activity === 'hiding' || cat.activity === 'running') hid = true
+    closest = Math.min(closest, distance(cat, goal))
+  }
+  expect(hid).toBe(false)
+  expect(closest).toBeLessThan(.6)
+  // Once the command is old news, thunder can move the cat again.
+  for (let i = 0; i < 60; i++) sim.step(.1)
+  for (let i = 0; i < 6; i++) { sim.env.strike(); sim.step(.1) }
+  expect(watch(sim, 15, () => cat.activity === 'hiding')).toBe(true)
+})

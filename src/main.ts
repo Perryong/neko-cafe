@@ -75,6 +75,7 @@ app.innerHTML = `
     <p id="feedback" role="status" aria-live="polite"></p>
   </section>
   <p id="help" class="help">Tap a cat to select it · tap the floor to send it there · tap furniture to send it up · drag to orbit, pinch or scroll to zoom · drag the ball to throw it · arrow keys/WASD steer, Shift runs · J hops down · V follows · Space pauses.</p>
+  <p class="download"><a href="neko-cafe.html" download>${icon('download')}<span>Download offline copy</span></a></p>
 </aside>
 <dialog id="residents" aria-label="Residents">
   <header><h2>Residents</h2><button id="residents-close">${icon('x')}<span>Close</span></button></header>
@@ -332,6 +333,7 @@ function setPaused(value: boolean) {
   pauseButton.setAttribute('aria-pressed', String(paused));
   pauseButton.innerHTML = paused ? `${icon('play')}<span>Resume</span>` : `${icon('pause')}<span>Pause</span>`;
   $('#paused-badge').hidden = !paused;
+  audio.setActive(!paused);
 }
 pauseButton.addEventListener('click', () => setPaused(!paused));
 window.addEventListener('keydown', e => {
@@ -391,7 +393,7 @@ $('#room-open').addEventListener('click', () => { syncRoom(); roomDialog.showMod
 $('#room-close').addEventListener('click', () => roomDialog.close());
 const mute = $<HTMLButtonElement>('#mute');
 function showMute() {
-  mute.querySelector('span:not(.icon)')!.textContent = settings.muted ? 'Unmute' : 'Mute';
+  mute.innerHTML = settings.muted ? `${icon('volume-x')}<span>Unmute</span>` : `${icon('volume-2')}<span>Mute</span>`;
   mute.setAttribute('aria-pressed', String(settings.muted));
 }
 mute.addEventListener('click', () => { settings.muted = !settings.muted; audio.setMuted(settings.muted); showMute(); persist(); });
