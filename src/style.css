@@ -57,6 +57,8 @@ button[aria-pressed='true'] { background: var(--accent); border-color: var(--acc
 .actions button { justify-content: flex-start; }
 #feedback { min-height: 1.4em; color: var(--accent); font-weight: 600; margin: 10px 0 0; }
 .help { font-size: .82rem; color: var(--muted); line-height: 1.45; margin: 0; }
+.download { margin: 0; font-size: .82rem; }
+.download a { color: var(--accent); display: inline-flex; gap: .35rem; align-items: center; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
 button:disabled { opacity: .45; cursor: not-allowed; }

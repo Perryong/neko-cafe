@@ -5,4 +5,7 @@ import { defineConfig } from 'vite'
 export default defineConfig(({ mode }) => mode === 'offline' ? {
   base: './',
   build: { outDir: 'dist-offline', assetsInlineLimit: 50_000_000, cssCodeSplit: false, modulePreload: false },
-} : {})
+} : {
+  // Relative paths so the site works from GitHub Pages' /neko-cafe/ sub-path.
+  base: './',
+})

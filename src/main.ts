@@ -75,6 +75,7 @@ app.innerHTML = `
     <p id="feedback" role="status" aria-live="polite"></p>
   </section>
   <p id="help" class="help">Tap a cat to select it · tap the floor to send it there · tap furniture to send it up · drag to orbit, pinch or scroll to zoom · drag the ball to throw it · arrow keys/WASD steer, Shift runs · J hops down · V follows · Space pauses.</p>
+  <p class="download"><a href="neko-cafe.html" download>${icon('download')}<span>Download offline copy</span></a></p>
 </aside>
 <dialog id="residents" aria-label="Residents">
   <header><h2>Residents</h2><button id="residents-close">${icon('x')}<span>Close</span></button></header>
