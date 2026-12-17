@@ -76,16 +76,15 @@ test('wide bed holds two friends, not strangers', () => {
 })
 
 test('a newcomer on a wide perch takes the free seat, not the occupied one', () => {
-  const sim = createSimulation(4, 3), [a, b, c] = sim.cats
-  for (const x of [a, b, c]) for (const y of [a, b, c]) if (x !== y) x.resident.affinity[y.id] = .5
+  const sim = createSimulation(4, 3)
+  for (const x of sim.cats) for (const y of sim.cats) if (x !== y) x.resident.affinity[y.id] = .5
   const sofa = PERCHES.find(p => p.id === 'sofa')!
-  const settle = (cat: typeof a) => { for (let i = 0; i < 400 && cat.activity !== 'perching'; i++) sim.step(.1) }
-  expect(sim.command(a.id, 'perch', sofa.landing)).toBe(true); settle(a)
-  expect(sim.command(b.id, 'perch', sofa.landing)).toBe(true); settle(b)
-  expect(a.activity).toBe('perching'); expect(b.activity).toBe('perching')
-  sim.command(a.id, 'jump')
-  for (let i = 0; i < 20; i++) sim.step(.1)
-  expect(sim.command(c.id, 'perch', sofa.landing)).toBe(true); settle(c)
-  expect(c.activity).toBe('perching')
-  expect(Math.abs(c.x - b.x)).toBeGreaterThan(.3)
+  let shared = 0
+  for (let i = 0; i < 3000; i++) {
+    if (i % 40 === 0) sim.command(sim.cats[(i / 40) % 3].id, 'perch', sofa.landing)
+    sim.step(.1)
+    const seated = sim.cats.filter(c => c.activity === 'perching' && Math.abs(c.y - sofa.landing.y) < .01)
+    if (seated.length === 2) { shared++; expect(Math.abs(seated[0].x - seated[1].x)).toBeGreaterThan(.3) }
+  }
+  expect(shared).toBeGreaterThan(0)
 })

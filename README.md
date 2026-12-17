@@ -7,12 +7,19 @@ npm ci
 npm run dev        # http://localhost:5173
 npm test           # deterministic simulation tests
 npm run test:e2e   # desktop + mobile Playwright (uses installed Chrome)
-npm run build      # static site in dist/
+npm run build      # static site in dist/, plus dist/neko-cafe.html
+npm run build:offline  # only the single-file build
 ```
+
+**Offline copy:** `dist/neko-cafe.html` is the whole café in one file (about 0.94 MB: code, styles and fonts inlined). Open it in Chrome or Edge straight from disk — no server or network needed. Saves are kept per file location in that browser. Third-party licenses are in `THIRD_PARTY_NOTICES.md` and in a comment at the top of the file.
 
 URL options: `?cats=100` (stress population, 1–100; does not load or save), `?seed=42`.
 
 Residents: open **Residents** to admit, rename, recolor, reorder or send cats out through the flap, and to read each cat's journal (favorite spots, companions, toy and six recent moments). Progress saves to `localStorage` under `neko-cafe/save`.
+
+Room: open **Room** to choose local time, a manual hour or an accelerated day (one hour every 15 s), the weather (clear, cloudy, rainy, stormy), the lights and **Quiet cats**. Cats sunbathe in the window light, watch the rain, hide from thunder, scratch the post, sit in the box, and sometimes knock things off the shelf. **Mute** silences the synthesized rain and thunder; sound only starts after you interact with the page.
+
+Motion viewer: **Motion viewer** plays scripted clips (walk, turn, crossing, jump up, jump down, grooming) on a grid. Step frame by frame with the buttons or ←/→, scrub, change speed, and overlay paw contacts, shoulder and hip paths, and hind-leg joints with hock angles. Esc returns to the café exactly as you left it.
 
 Controls: tap a cat to select · tap floor to send it · tap furniture to send it up · drag to orbit · scroll/pinch to zoom · drag the ball to throw · WASD/arrows steer (Shift runs) · Space pauses.
 

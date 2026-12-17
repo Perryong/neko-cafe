@@ -8,6 +8,16 @@ export const PERCHES: Perch[] = [
   {id:'stool', approach:{x:2.7,z:1.97}, landing:{x:2.7,y:.85,z:1.1}, capacity:1, label:'the stool'},
   {id:'coffee-table', approach:{x:-.1,z:1.55}, landing:{x:-.1,y:.66,z:.6}, capacity:1, label:'the coffee table'},
 ]
+/** Floor in front of the window bench, for watching the weather. */
+export const WINDOW_SPOT: Point = {x:-4.15, z:-0.25}
+/** Opening of the enclosed cubby where frightened cats hide. */
+export const HIDE_SPOT: Point = {x:-4.1, z:3.0}
+/** Floor beside the scratching post. */
+export const POST_SPOT: Point = {x:-4.3, z:1.3}
+/** Inside the cubby; reached by a short slide from HIDE_SPOT, not by routing. */
+export const BOX_INSIDE: Point = {x:-5.1, z:3.0}
+export const LITTER_SPOT: Point = {x:4.7, z:3.6}
+export const WATER_SPOT: Point = {x:-2.8, z:-1.45}
 /** Cat flap on the back wall; admitted cats walk in from here. */
 export const FLAP: Point = {x:.95, z:-4.0}
 function box(id:string, minX:number,maxX:number,minZ:number,maxZ:number) {

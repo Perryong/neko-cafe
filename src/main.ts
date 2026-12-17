@@ -1,13 +1,16 @@
 import '@fontsource-variable/nunito';
 import '@fontsource-variable/dm-sans';
 import './style.css';
-import {createSimulation, type Action} from './simulation';
+import {createSimulation, type Action, type Activity} from './simulation';
 import {createStage} from './stage';
 import {portrait} from './portraits';
 import {icon} from './icons';
 import {PERCHES, isWalkable, type Point} from './layout';
 import {COATS, favorites, type Appearance, type Resident} from './residents';
-import {loadSave, openStorage, writeSave, type Settings} from './save';
+import {DEFAULT_SETTINGS, loadSave, openStorage, writeSave, type Settings} from './save';
+import {createAudio} from './audio';
+import {openViewer} from './viewer';
+import {WEATHERS} from './environment';
 
 const params = new URLSearchParams(location.search);
 // Developer stress population (?cats=100) neither loads nor saves.
@@ -15,16 +18,23 @@ const dev = params.has('cats');
 const storage = dev ? null : openStorage();
 const loaded = dev ? {status: 'fresh' as const, data: undefined} : loadSave(storage);
 const seed = Number(params.get('seed')) || 7301;
+const settings: Settings = {...DEFAULT_SETTINGS, ...loaded.data?.settings};
 const sim = createSimulation(seed, loaded.data
-  ? {residents: loaded.data.residents, active: loaded.data.active}
-  : Number(params.get('cats')) || 5);
+  ? {residents: loaded.data.residents, active: loaded.data.active, torn: loaded.data.world.torn}
+  : Number(params.get('cats')) || 5,
+  {time: settings.time, hour: settings.hour, weather: settings.weather, lights: settings.lights});
+sim.quiet = settings.quiet;
+const audio = createAudio();
+audio.setMuted(settings.muted);
 const app = document.querySelector<HTMLDivElement>('#app')!;
 
-const activityText: Record<string, string> = {
+const activityText: Record<Activity, string> = {
   walking: 'Strolling', running: 'Dashing', resting: 'Napping', grooming: 'Grooming', perching: 'Perched',
   jumping: 'Mid-jump', petting: 'Enjoying pets', eating: 'Snacking', playing: 'Playing',
   socializing: 'Grooming a friend', staring: 'Staring someone down', swatting: 'Swatting', chasing: 'Chasing',
   carrying: 'Carrying a toy', tugging: 'Tug of war',
+  sunbathing: 'Sunbathing', watching: 'Watching the rain', hiding: 'Hiding from thunder', scratching: 'Scratching the post',
+  boxed: 'In the box', litter: 'Using the litter tray', drinking: 'Drinking water', stretching: 'Stretching', kneading: 'Kneading',
 };
 const actions: [Action | 'follow', string, string][] = [
   ['pet', 'hand-heart', 'Pet'], ['treat', 'cookie', 'Treat'], ['ball', 'circle-dot', 'Ball'],
@@ -37,8 +47,12 @@ const toyNames: Record<string, string> = {ball: 'the ball', fish: 'the plush fis
 app.innerHTML = `
 <header class="bar">
   <h1>${icon('coffee')} Neko Café</h1>
+  <p id="clock" aria-live="off"></p>
   <div class="time">
     <button id="residents-open">${icon('users')}<span>Residents</span></button>
+    <button id="room-open">${icon('sun')}<span>Room</span></button>
+    <button id="mute">${icon('volume-2')}<span>Mute</span></button>
+    <button id="viewer-open">${icon('clapperboard')}<span>Motion viewer</span></button>
     <button id="tidy">${icon('sparkles')}<span>Tidy</span></button>
     <button id="pause" aria-pressed="false">${icon('pause')}<span>Pause</span></button>
     <button id="speed" aria-label="Speed 1×">${icon('footprints')}<span>1×</span></button>
@@ -67,6 +81,18 @@ app.innerHTML = `
   <ul class="rows"></ul>
   <button id="admit">${icon('plus')}<span>Admit a new cat</span></button>
   <section class="detail"></section>
+</dialog>
+<dialog id="room" aria-label="Room">
+  <header><h2>Room</h2><button id="room-close">${icon('x')}<span>Close</span></button></header>
+  <fieldset><legend>Time of day</legend>
+    <label><input type="radio" name="time" value="local"> Local time</label>
+    <label><input type="radio" name="time" value="manual"> Manual</label>
+    <label><input type="radio" name="time" value="accelerated"> Accelerated day</label>
+  </fieldset>
+  <label class="field">Hour <input id="hour" type="range" min="0" max="24" step=".25"></label>
+  <label class="field">Weather <select id="weather">${WEATHERS.map(w => `<option value="${w}">${w[0].toUpperCase() + w.slice(1)}</option>`).join('')}</select></label>
+  <label class="toggle"><input id="lights" type="checkbox"> Lights</label>
+  <label class="toggle"><input id="quiet" type="checkbox"> Quiet cats</label>
 </dialog>`;
 
 const $ = <T extends HTMLElement>(s: string) => app.querySelector<T>(s)!;
@@ -74,7 +100,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const roster = $('.roster'), feedback = $('#feedback'), marker = $('.cat-marker');
 const dialog = $<HTMLDialogElement>('#residents'), rows = $('.rows'), detail = $('.detail');
 let selected = sim.cats[0].id, paused = false, following = false;
-let speed: Settings['speed'] = loaded.data?.settings.speed ?? 1;
+let speed = settings.speed;
 const current = () => sim.cats.find(c => c.id === selected) ?? sim.cats[0];
 const say = (text: string) => { feedback.textContent = text; };
 const active = (r: Resident) => sim.cats.some(c => c.resident === r);
@@ -97,7 +123,7 @@ function persist() {
   savedVersion = sim.version; lastSave = performance.now();
   const ok = writeSave(storage, {
     version: 1, active: sim.cats.map(c => c.id), residents: sim.residents,
-    settings: {speed, reduced: reduced.checked},
+    settings: {...settings, speed, reduced: reduced.checked}, world: {torn: [...sim.torn]},
   });
   if (!ok) warn(unavailable, false);
 }
@@ -178,7 +204,9 @@ const stage = createStage($('.stage'), sim, {
     if (paused) return;
     sim.step(dt * speed);
     stage.advanceClock(dt * speed);
+    audio.update(sim.env);
     $('#doing').textContent = activityText[current().activity];
+    showClock();
     if (++frame % 10 === 0) {
       const available = sim.available(selected);
       for (const b of app.querySelectorAll<HTMLButtonElement>('.actions [data-action]'))
@@ -307,7 +335,8 @@ function setPaused(value: boolean) {
 }
 pauseButton.addEventListener('click', () => setPaused(!paused));
 window.addEventListener('keydown', e => {
-  if (dialog.open) return;
+  // Café shortcuts stay out of every open dialog (Residents, Room, Motion viewer).
+  if (document.querySelector('dialog[open]')) return;
   if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement)) {
     e.preventDefault(); setPaused(!paused);
   }
@@ -332,7 +361,55 @@ stage.setReduced(reduced.checked);
 reduced.addEventListener('change', () => { stage.setReduced(reduced.checked); persist(); });
 showSpeed();
 
+// --- Room: time, weather, lights, quiet cats, sound ----------------------------
+const roomDialog = $<HTMLDialogElement>('#room'), hour = $<HTMLInputElement>('#hour');
+const weather = $<HTMLSelectElement>('#weather'), lights = $<HTMLInputElement>('#lights'), quiet = $<HTMLInputElement>('#quiet');
+const clock = $('#clock');
+function showClock() {
+  const h = sim.env.hour, mins = Math.floor(h * 60) % 1440;
+  const text = `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')} · ${sim.env.weather[0].toUpperCase() + sim.env.weather.slice(1)}`;
+  if (clock.textContent !== text) clock.textContent = text;
+}
+function syncRoom() {
+  const e = sim.env;
+  for (const r of roomDialog.querySelectorAll<HTMLInputElement>('[name=time]')) r.checked = r.value === e.time;
+  hour.value = String(e.hour); hour.disabled = e.time !== 'manual';
+  weather.value = e.weather; lights.checked = e.lights; quiet.checked = sim.quiet;
+  showClock();
+}
+function applyRoom() {
+  const time = roomDialog.querySelector<HTMLInputElement>('[name=time]:checked')!.value as Settings['time'];
+  Object.assign(sim.env, {time, weather: weather.value, lights: lights.checked});
+  if (time === 'manual') sim.env.hour = Number(hour.value);
+  sim.quiet = quiet.checked;
+  Object.assign(settings, {time, hour: sim.env.hour, weather: sim.env.weather, lights: lights.checked, quiet: quiet.checked});
+  syncRoom(); persist();
+}
+roomDialog.addEventListener('input', applyRoom);
+roomDialog.addEventListener('change', applyRoom);
+$('#room-open').addEventListener('click', () => { syncRoom(); roomDialog.showModal(); });
+$('#room-close').addEventListener('click', () => roomDialog.close());
+const mute = $<HTMLButtonElement>('#mute');
+function showMute() {
+  mute.querySelector('span:not(.icon)')!.textContent = settings.muted ? 'Unmute' : 'Mute';
+  mute.setAttribute('aria-pressed', String(settings.muted));
+}
+mute.addEventListener('click', () => { settings.muted = !settings.muted; audio.setMuted(settings.muted); showMute(); persist(); });
+showMute(); syncRoom();
+
+// --- Motion viewer: the café holds still underneath ---
+let viewer: ReturnType<typeof openViewer> | undefined;
+$('#viewer-open').addEventListener('click', () => {
+  // The modal viewer leaves selection, follow and camera untouched; only pause needs restoring.
+  const wasPaused = paused;
+  setPaused(true); stage.setActive(false);
+  viewer = openViewer(app, () => {
+    viewer = undefined;
+    setPaused(wasPaused); stage.setActive(true);
+  });
+});
+
 renderRoster();
 select(selected);
 // Test/benchmark hook.
-Object.assign(window, {neko: {sim, stage, save: persist, state: () => ({paused, following, selected, speed})}});
+Object.assign(window, {neko: {sim, stage, audio, get viewer() { return viewer; }, save: persist, state: () => ({paused, following, selected, speed})}});

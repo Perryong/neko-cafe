@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { loadSave, writeSave, SAVE_KEY, BACKUP_KEY, type SaveData } from '../src/save'
+import { loadSave, writeSave, SAVE_KEY, BACKUP_KEY, DEFAULT_SETTINGS, type SaveData } from '../src/save'
 import { addMoment, createResident } from '../src/residents'
 
 function memory(): Storage {
@@ -14,7 +14,7 @@ function sample(): SaveData {
   const residents = [0, 1, 2, 3, 4].map(i => { const r = createResident(3, i, taken); taken.add(r.id); return r })
   residents[0].affinity[residents[1].id] = .4
   addMoment(residents[0], 12, 'Groomed Sesame.')
-  return { version: 1, active: residents.map(r => r.id), residents, settings: { speed: 1, reduced: false } }
+  return { version: 1, active: residents.map(r => r.id), residents, settings: { ...DEFAULT_SETTINGS }, world: { torn: [] } }
 }
 
 test('round trip', () => {
@@ -57,7 +57,7 @@ test('bad appearance and settings fall back to defaults', () => {
   const loaded = loadSave(s).data!
   expect(loaded.residents[0].appearance).toEqual({ coat: 'ginger', collar: '#c9773a', size: 1.15 })
   expect(loaded.residents[0].journal).toHaveLength(6)
-  expect(loaded.settings).toEqual({ speed: 1, reduced: false })
+  expect(loaded.settings).toMatchObject({ speed: 1, reduced: false })
 })
 
 test('future version is read best-effort', () => {
@@ -85,4 +85,33 @@ test('an unreadable or newer save is backed up before anything overwrites it', (
   s.setItem(SAVE_KEY, newer)
   loadSave(s)
   expect(s.getItem(BACKUP_KEY)).toBe(newer)
+})
+
+test('world round trip and repair', () => {
+  const s = memory(), data = sample() as any
+  data.world = { torn: ['fish', 'ghost'] }
+  s.setItem(SAVE_KEY, JSON.stringify(data))
+  const loaded = loadSave(s)
+  expect(loaded.status).toBe('recovered')
+  expect(loaded.data!.world).toEqual({ torn: ['fish'] })
+  delete data.world
+  s.setItem(SAVE_KEY, JSON.stringify(data))
+  const plain = loadSave(s)
+  expect(plain.status).toBe('ok')
+  expect(plain.data!.world).toEqual({ torn: [] })
+})
+
+test('settings defaults and repair', () => {
+  const s = memory(), data = sample() as any
+  data.settings = { speed: .5, reduced: true }
+  s.setItem(SAVE_KEY, JSON.stringify(data))
+  const plain = loadSave(s)
+  expect(plain.status).toBe('ok')
+  expect(plain.data!.settings).toMatchObject({ speed: .5, reduced: true, time: 'local', weather: 'clear', lights: true, quiet: false, muted: false })
+  data.settings = { ...plain.data!.settings, weather: 'hail', hour: 30 }
+  s.setItem(SAVE_KEY, JSON.stringify(data))
+  const fixed = loadSave(s)
+  expect(fixed.status).toBe('recovered')
+  expect(fixed.data!.settings.weather).toBe('clear')
+  expect(fixed.data!.settings.hour).toBe(24)
 })

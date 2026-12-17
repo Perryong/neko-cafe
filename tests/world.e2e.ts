@@ -1,0 +1,70 @@
+import {expect, test, type Page} from '@playwright/test';
+
+test.beforeEach(async ({page}) => {
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await expect(page.locator('canvas')).toBeVisible();
+});
+
+const room = (page: Page) => page.getByRole('dialog', {name: 'Room'});
+const env = (page: Page) => page.evaluate(() => {
+  const e = (window as any).neko.sim.env;
+  return {time: e.time, hour: e.hour, weather: e.weather, lights: e.lights};
+});
+
+test('room settings change the world and persist', async ({page}) => {
+  await page.getByRole('button', {name: 'Room'}).click();
+  await room(page).getByLabel('Manual').check();
+  await room(page).getByLabel('Hour').fill('12');
+  await room(page).getByLabel('Weather').selectOption('rainy');
+  await room(page).getByLabel('Lights').uncheck();
+  expect(await env(page)).toEqual({time: 'manual', hour: 12, weather: 'rainy', lights: false});
+  await room(page).getByRole('button', {name: 'Close'}).click();
+  await expect(page.locator('#clock')).toHaveText('12:00 · Rainy');
+  await page.reload();
+  expect(await env(page)).toEqual({time: 'manual', hour: 12, weather: 'rainy', lights: false});
+  await expect(page.locator('#clock')).toHaveText('12:00 · Rainy');
+});
+
+test('each preset is observable with audio muted', async ({page}) => {
+  await page.getByRole('button', {name: 'Mute'}).click();
+  const looks: string[] = [];
+  for (const weather of ['clear', 'cloudy', 'rainy', 'stormy']) {
+    await page.evaluate(w => Object.assign((window as any).neko.sim.env, {time: 'manual', hour: 12, weather: w}), weather);
+    await page.waitForTimeout(150);
+    const look = await page.evaluate(() => { const {flash, ...rest} = (window as any).neko.stage.look(); return rest; });
+    looks.push(JSON.stringify(look));
+  }
+  expect(new Set(looks).size).toBe(4);
+  await page.evaluate(() => (window as any).neko.sim.env.strike());
+  await expect.poll(() => page.evaluate(() => (window as any).neko.stage.look().flash), {timeout: 300}).toBeGreaterThan(0);
+});
+
+test('mute persists and audio waits for a gesture', async ({page}) => {
+  expect(await page.evaluate(() => (window as any).neko.audio.state())).toBe('none');
+  await page.getByRole('button', {name: 'Mute'}).click();
+  await page.reload();
+  await expect(page.getByRole('button', {name: 'Unmute'})).toBeVisible();
+  await page.locator('canvas').click({position: {x: 20, y: 20}});
+  expect(await page.evaluate(() => (window as any).neko.audio.state())).toBe('none');
+  await page.getByRole('button', {name: 'Unmute'}).click();
+  await expect.poll(() => page.evaluate(() => (window as any).neko.audio.state())).toBe('running');
+});
+
+test('quiet cats setting reaches the simulation', async ({page}) => {
+  await page.getByRole('button', {name: 'Room'}).click();
+  await room(page).getByLabel('Quiet cats').check();
+  expect(await page.evaluate(() => (window as any).neko.sim.quiet)).toBe(true);
+  await page.reload();
+  expect(await page.evaluate(() => (window as any).neko.sim.quiet)).toBe(true);
+});
+
+test('keys inside the Room dialog stay in the dialog', async ({page}) => {
+  await page.getByRole('button', {name: 'Room'}).click();
+  await room(page).getByLabel('Weather').focus();
+  await page.keyboard.press('Space');
+  await page.keyboard.press('KeyV');
+  await page.keyboard.press('Escape');
+  expect(await page.evaluate(() => (window as any).neko.state())).toMatchObject({paused: false, following: false});
+});
