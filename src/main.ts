@@ -332,6 +332,7 @@ function setPaused(value: boolean) {
   pauseButton.setAttribute('aria-pressed', String(paused));
   pauseButton.innerHTML = paused ? `${icon('play')}<span>Resume</span>` : `${icon('pause')}<span>Pause</span>`;
   $('#paused-badge').hidden = !paused;
+  audio.setActive(!paused);
 }
 pauseButton.addEventListener('click', () => setPaused(!paused));
 window.addEventListener('keydown', e => {
@@ -391,7 +392,7 @@ $('#room-open').addEventListener('click', () => { syncRoom(); roomDialog.showMod
 $('#room-close').addEventListener('click', () => roomDialog.close());
 const mute = $<HTMLButtonElement>('#mute');
 function showMute() {
-  mute.querySelector('span:not(.icon)')!.textContent = settings.muted ? 'Unmute' : 'Mute';
+  mute.innerHTML = settings.muted ? `${icon('volume-x')}<span>Unmute</span>` : `${icon('volume-2')}<span>Mute</span>`;
   mute.setAttribute('aria-pressed', String(settings.muted));
 }
 mute.addEventListener('click', () => { settings.muted = !settings.muted; audio.setMuted(settings.muted); showMute(); persist(); });

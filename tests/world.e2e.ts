@@ -68,3 +68,32 @@ test('keys inside the Room dialog stay in the dialog', async ({page}) => {
   await page.keyboard.press('Escape');
   expect(await page.evaluate(() => (window as any).neko.state())).toMatchObject({paused: false, following: false});
 });
+
+const sound = (page: Page) => page.evaluate(() => (window as any).neko.audio.state());
+
+test('sound stops while paused or in the viewer', async ({page}) => {
+  await page.evaluate(() => Object.assign((window as any).neko.sim.env, {time: 'manual', hour: 12, weather: 'stormy'}));
+  await page.locator('canvas').click({position: {x: 20, y: 20}});
+  await expect.poll(() => sound(page)).toBe('running');
+  await page.getByRole('button', {name: 'Pause'}).click();
+  await expect.poll(() => sound(page)).toBe('suspended');
+  await page.getByRole('button', {name: 'Resume'}).click();
+  await expect.poll(() => sound(page)).toBe('running');
+  await page.getByRole('button', {name: 'Motion viewer'}).click();
+  await expect.poll(() => sound(page)).toBe('suspended');
+  await page.getByRole('dialog', {name: 'Motion viewer'}).getByRole('button', {name: 'Back to café'}).click();
+  await expect.poll(() => sound(page)).toBe('running');
+  await page.getByRole('button', {name: 'Mute'}).click();
+  await page.getByRole('button', {name: 'Motion viewer'}).click();
+  await page.getByRole('dialog', {name: 'Motion viewer'}).getByRole('button', {name: 'Back to café'}).click();
+  await expect.poll(() => sound(page)).toBe('suspended');
+});
+
+test('mute icon shows the muted state', async ({page}) => {
+  await expect(page.locator('#mute svg.lucide-volume-2')).toHaveCount(1);
+  await page.getByRole('button', {name: 'Mute'}).click();
+  await expect(page.locator('#mute svg.lucide-volume-x')).toHaveCount(1);
+  await expect(page.locator('#mute svg.lucide-volume-2')).toHaveCount(0);
+  await page.getByRole('button', {name: 'Unmute'}).click();
+  await expect(page.locator('#mute svg.lucide-volume-2')).toHaveCount(1);
+});

@@ -6,10 +6,10 @@ import type { Environment } from './environment'
  */
 export function createAudio() {
   let ctx: AudioContext | undefined, rain: GainNode | undefined, noise: AudioBuffer | undefined
-  let muted = false, wanted = false, thunderSeen = -1
+  let muted = false, active = true, wanted = false, thunderSeen = -1
 
   function start() {
-    if (ctx || muted || !wanted) return
+    if (ctx || muted || !active || !wanted) return
     ctx = new AudioContext()
     noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate)
     const data = noise.getChannelData(0)
@@ -39,16 +39,19 @@ export function createAudio() {
     source.start(ctx.currentTime, 0, 2.6)
   }
 
+  // Sound runs only while unmuted and the café is running (not paused, not in the viewer).
+  function sync() {
+    if (muted || !active) void ctx?.suspend()
+    else if (ctx) void ctx.resume()
+    else start()
+  }
+
   return {
-    setMuted(value: boolean) {
-      muted = value
-      if (muted) void ctx?.suspend()
-      else if (ctx) void ctx.resume()
-      else start()
-    },
+    setMuted(value: boolean) { muted = value; sync() },
+    setActive(value: boolean) { active = value; sync() },
     update(env: Environment) {
       if (thunderSeen < 0) thunderSeen = env.thunder
-      if (!ctx || muted) { thunderSeen = env.thunder; return }
+      if (!ctx || muted || !active) { thunderSeen = env.thunder; return }
       const level = env.weather === 'stormy' ? .4 : env.weather === 'rainy' ? .25 : 0
       rain!.gain.setTargetAtTime(level, ctx.currentTime, .5)
       if (env.thunder !== thunderSeen) { thunderSeen = env.thunder; rumble() }
