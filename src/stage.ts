@@ -3,7 +3,7 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {createRoom} from './room';
 import {createCat,poseCat} from './cats';
 import {createWorldView} from './world-view';
-import {PERCHES} from './layout';
+import {DEFAULT_LAYOUT,PERCHES,type PieceId,type Placement} from './layout';
 import type {Point} from './layout';
 import type {createSimulation} from './simulation';
 
@@ -45,6 +45,21 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
   const floorShadow=new THREE.Mesh(new THREE.PlaneGeometry(100,100),new THREE.ShadowMaterial({color:0x796443,opacity:.22}));
   floorShadow.rotation.x=-Math.PI/2;floorShadow.position.y=-.44;floorShadow.receiveShadow=true;scene.add(floorShadow);
   const room=createRoom();scene.add(room);
+  // Each movable piece hangs from a pivot: the outer group stands at the piece's centre and turns,
+  // the inner group undoes the default centre so meshes keep their authored coordinates.
+  const pivots=new Map<PieceId,THREE.Group>();
+  for(const p of DEFAULT_LAYOUT){
+    const outer=new THREE.Group(),inner=new THREE.Group();
+    inner.position.set(-p.x,0,-p.z);outer.add(inner);outer.userData.pivot=p.id;scene.add(outer);pivots.set(p.id,outer);
+  }
+  const tagged:THREE.Object3D[]=[];scene.traverse(o=>{if(o.userData.piece)tagged.push(o);});
+  for(const o of tagged)pivots.get(o.userData.piece)!.children[0].add(o);
+  let shownLayout='';
+  function placePieces(layout:Placement[]){
+    const key=JSON.stringify(layout);if(key===shownLayout)return;shownLayout=key;
+    for(const p of layout){const g=pivots.get(p.id)!;g.position.set(p.x,0,p.z);g.rotation.y=-p.turn*Math.PI/2;}
+  }
+  placePieces(sim.layout());
   // Meshes follow the population by cat ID; an appearance edit rebuilds that cat.
   const meshes=new Map<string,{group:THREE.Group;look:string}>();
   // Geometry and materials are shared across cats; only the skeleton's bone texture is per cat.
@@ -109,7 +124,7 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
   }
   function pick(e:PointerEvent){
     aim(e);
-    const hits=ray.intersectObjects([...[...meshes.values()].map(m=>m.group),room,...(ball.visible?[ball]:[])],true);
+    const hits=ray.intersectObjects([...[...meshes.values()].map(m=>m.group),room,...pivots.values(),...(ball.visible?[ball]:[])],true);
     for(const hit of hits){
       let o:THREE.Object3D|null=hit.object;
       while(o){
@@ -172,7 +187,7 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
     }
     hooks.tick(dt);
     time=simClock;
-    syncCats();
+    syncCats();placePieces(sim.layout());
     sim.cats.forEach((c,i)=>{
       const g=meshes.get(c.id)!.group;
       g.position.set(c.x,c.y,c.z);g.rotation.y=c.heading;
@@ -226,6 +241,8 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
     visible(){return sim.cats.filter(c=>{const v=new THREE.Vector3(c.x,c.y+.4,c.z).project(camera);return Math.abs(v.x)<=1&&Math.abs(v.y)<=1;}).length;},
     look:()=>world.look(),
     memory:()=>({...renderer.info.memory}),
+    /** World centre of a piece's meshes (for tests). */
+    pieceAt(id:PieceId){const c=new THREE.Box3().setFromObject(pivots.get(id)!).getCenter(new THREE.Vector3());return {x:c.x,z:c.z};},
     stats(){return {cats:meshes.size,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};}
   };
 }
