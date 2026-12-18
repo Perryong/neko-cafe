@@ -55,7 +55,13 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
   const tagged:THREE.Object3D[]=[];scene.traverse(o=>{if(o.userData.piece)tagged.push(o);});
   for(const o of tagged)pivots.get(o.userData.piece)!.children[0].add(o);
   let shownLayout='';
+  // Rearrange mode: overhead view, furniture drags instead of cat commands.
+  type EditHooks={pick:(id:PieceId)=>void;drop:(id:PieceId,x:number,z:number)=>void};
+  let editing:EditHooks|undefined, saved:{position:THREE.Vector3;target:THREE.Vector3;zoom:number;following:boolean}|undefined;
+  let grab:{id:PieceId;from:THREE.Vector3;start:Placement}|undefined, preview:Placement|undefined, chosen:PieceId|undefined;
+  const outline=new THREE.BoxHelper(new THREE.Object3D(),0xe49a45);outline.visible=false;scene.add(outline);
   function placePieces(layout:Placement[]){
+    if(preview)layout=layout.map(p=>p.id===preview!.id?preview!:p);
     const key=JSON.stringify(layout);if(key===shownLayout)return;shownLayout=key;
     for(const p of layout){const g=pivots.get(p.id)!;g.position.set(p.x,0,p.z);g.rotation.y=-p.turn*Math.PI/2;}
   }
@@ -118,6 +124,7 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
     camera.updateProjectionMatrix();renderer.setSize(w,h,false);
   });resize.observe(host);
   const ray=new THREE.Raycaster();
+  const plane=new THREE.Plane(new THREE.Vector3(0,1,0),0);
   function aim(e:PointerEvent){
     const rect=canvas.getBoundingClientRect();
     ray.setFromCamera(new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1,1-(e.clientY-rect.top)/rect.height*2),camera);
@@ -143,16 +150,41 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
   }
   const pointers=new Set<number>();
   let startX=0,startY=0,dragged=false,multi=false,toy=false;
+  const floorAt=(e:PointerEvent)=>{aim(e);return ray.ray.intersectPlane(plane,new THREE.Vector3());};
+  function pieceUnder(e:PointerEvent){
+    aim(e);
+    for(const hit of ray.intersectObjects([...pivots.values()],true)){
+      let o:THREE.Object3D|null=hit.object;
+      while(o){if(o.userData.pivot)return o.userData.pivot as PieceId;o=o.parent;}
+    }
+  }
   canvas.addEventListener('pointerdown',e=>{
+    if(editing){
+      const id=pieceUnder(e),from=floorAt(e);
+      if(id&&from){grab={id,from,start:sim.layout().find(p=>p.id===id)!};canvas.setPointerCapture?.(e.pointerId);}
+      e.stopImmediatePropagation();return;
+    }
     pointers.add(e.pointerId);multi=pointers.size>1||multi;
     if(pointers.size===1){startX=e.clientX;startY=e.clientY;dragged=false;toy=!!pick(e)?.toy;controls.enabled=!toy;}
     if(multi){toy=false;controls.enabled=true;}
   },true);
+  const STEP=.25,snap=(v:number)=>Math.round(v/STEP)*STEP;
   canvas.addEventListener('pointermove',e=>{
+    if(editing&&grab){
+      const p=floorAt(e);if(!p)return;
+      preview={...grab.start,x:grab.start.x+snap(p.x-grab.from.x),z:grab.start.z+snap(p.z-grab.from.z)};
+      return;
+    }
     if(pointers.has(e.pointerId)&&Math.hypot(e.clientX-startX,e.clientY-startY)>6)dragged=true;
   });
-  const plane=new THREE.Plane(new THREE.Vector3(0,1,0),0);
   function release(e:PointerEvent){
+    if(editing){
+      if(grab){
+        const g=grab,p=preview;grab=undefined;preview=undefined;
+        if(p&&(p.x!==g.start.x||p.z!==g.start.z))editing.drop(g.id,p.x,p.z);else editing.pick(g.id);
+      }
+      return;
+    }
     if(!pointers.delete(e.pointerId))return;
     if(!multi&&e.type==='pointerup'&&e.button===0){
       if(toy){aim(e);const p=ray.ray.intersectPlane(plane,new THREE.Vector3());if(p)hooks.ball(p);}
@@ -168,7 +200,7 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
   const pressed=new Set<string>();
   const arrows=['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyW','KeyA','KeyS','KeyD','ShiftLeft','ShiftRight'];
   window.addEventListener('keydown',e=>{
-    if(document.querySelector('dialog[open]')||e.altKey||e.ctrlKey||e.metaKey)return;
+    if(editing||document.querySelector('dialog[open]')||e.altKey||e.ctrlKey||e.metaKey)return;
     if(arrows.includes(e.code)){pressed.add(e.code);e.preventDefault();}
   });
   window.addEventListener('keyup',e=>pressed.delete(e.code));
@@ -207,7 +239,8 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
     world.update(time,camera,sim.cats.map(c=>({id:c.id,group:meshes.get(c.id)!.group,heading:c.heading})));
     const active=sim.cats.find(c=>c.id===selected)??sim.cats[0];
     marker.position.set(active.x,active.y+.023,active.z);
-    if(following){
+    outline.visible=!!(editing&&chosen);if(outline.visible)outline.setFromObject(pivots.get(chosen!)!);
+    if(following&&!editing){
       const dest=new THREE.Vector3(active.x,active.y+.52,active.z);
       const shift=dest.sub(controls.target).multiplyScalar(reduced?1:1-Math.exp(-6*dt));
       camera.position.add(shift);controls.target.add(shift);
@@ -233,6 +266,22 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
       camera.zoom=2.65;camera.updateProjectionMatrix();controls.update();
     },
     overview,setReduced(value:boolean){reduced=value;},
+    /** Enter or leave Rearrange mode. Leaving restores the camera exactly as it was. */
+    edit(on:boolean,hooks?:EditHooks){
+      if(on&&!editing){
+        saved={position:camera.position.clone(),target:controls.target.clone(),zoom:camera.zoom,following};
+        editing=hooks;pressed.clear();
+        controls.enabled=false;controls.minPolarAngle=0;controls.target.set(0,0,.8);camera.position.set(0,30,6.8);
+        camera.zoom=1;camera.updateProjectionMatrix();controls.update();
+      }else if(!on&&editing){
+        editing=undefined;grab=undefined;preview=undefined;chosen=undefined;
+        controls.minPolarAngle=.22;controls.enabled=true;
+        camera.position.copy(saved!.position);controls.target.copy(saved!.target);camera.zoom=saved!.zoom;following=saved!.following;
+        camera.updateProjectionMatrix();controls.update();
+      }
+    },
+    /** Outline the piece being worked on in Rearrange mode. */
+    choose(id:PieceId|undefined){chosen=id;},
     /** Stop or restart rendering, e.g. while the motion viewer has the screen. */
     setActive(on:boolean){last=performance.now();renderer.setAnimationLoop(on?loop:null);},
     advanceClock(dt:number){simClock+=dt;},
