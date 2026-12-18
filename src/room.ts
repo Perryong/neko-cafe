@@ -106,7 +106,9 @@ export function createRoom(): THREE.Group {
   const coneGeo=new THREE.CylinderGeometry(.28,.5,1,32);
   const potGeo=new THREE.CylinderGeometry(.5,.38,1,24);
   const ringGeo=new THREE.TorusGeometry(.5,.039,6,24);
-  const groups=new Map<string,{geo:THREE.BufferGeometry,mat:THREE.MeshStandardMaterial,matrices:THREE.Matrix4[], tag?:string}>();
+  const groups=new Map<string,{geo:THREE.BufferGeometry,mat:THREE.MeshStandardMaterial,matrices:THREE.Matrix4[], tag?:string, piece?:string}>();
+  // Movable furniture is instanced separately per piece so the stage can move each one.
+  let piece:string|undefined;
   const mats=new Map<string,THREE.MeshStandardMaterial>();
   const dummy=new THREE.Object3D(), rand=seeded(441);
   const teak='#865438', honey='#ad7950', trim='#68442f', lightwood='#bd8c5c', cream='#efe1bd', brass='#bd985c', dark='#403d32', clay='#b96946', teal='#537b6c';
@@ -115,7 +117,7 @@ export function createRoom(): THREE.Group {
     return mats.get(color)!;
   }
   function part(geo:THREE.BufferGeometry,color:string,x:number,y:number,z:number,w:number,h:number,d:number,rx=0,ry=0,rz=0,tag?:string){
-    const key=geo.uuid+color+(tag||'');if(!groups.has(key)) groups.set(key,{geo,mat:material(color),matrices:[],tag});
+    const key=geo.uuid+color+(tag||'')+'|'+(piece||'');if(!groups.has(key)) groups.set(key,{geo,mat:material(color),matrices:[],tag,piece});
     dummy.position.set(x,y,z);dummy.rotation.set(rx,ry,rz);dummy.scale.set(w,h,d);dummy.updateMatrix();groups.get(key)!.matrices.push(dummy.matrix.clone());
   }
   function box(x:number,y:number,z:number,w:number,h:number,d:number,col:string,tag?:string,soft=false){part(soft?softGeo:boxGeo,col,x,y,z,w,h,d,0,0,0,tag);}
@@ -239,6 +241,7 @@ export function createRoom(): THREE.Group {
   }
 
   // Upholstered banquette with separate seat cushions, piping and turned feet.
+  piece='sofa';
   for(const x of [2.05,4.82])for(const z of [-3.47,-2.29])cyl(x,.18,z,.17,.36,trim);
   box(3.435,.44,-2.88,3.1,.33,1.46,teak,undefined,true);
   box(3.435,.56,-2.874,3.11,.09,1.46,brass,undefined,true);
@@ -251,7 +254,7 @@ export function createRoom(): THREE.Group {
   for(const x of [1.94,4.93])box(x,.812,-2.85,.18,.52,1.43,'#69897a',undefined,true);
   part(softGeo,'#d09a66',4.39,1.039,-3.128,.52,.51,.21,-.27,.16,-.19);
   part(softGeo,'#e6c99e',2.35,1.028,-3.14,.53,.47,.21,-.25,-.09,.19);
-  plant(5.35,.007,-3.76,1.77,'#b47851','#627d58');
+  piece='palm';plant(5.35,.007,-3.76,1.77,'#b47851','#627d58');piece=undefined;
 
   // Sill bed and a cantilevered climbing shelf.
   box(-5.24,.43,-1.5,1.33,.85,1.90,honey,undefined,true);
@@ -262,6 +265,7 @@ export function createRoom(): THREE.Group {
   for(const z of [-3.13,-2.31])rod(-5.84,1.57,z,-4.67,1.91,z,.055,teak);
 
   // Tatami-lined enclosed bed with a rounded entrance and chamfered top.
+  piece='cubby';
   box(-5.17,.09,3.03,1.40,.15,1.50,trim,undefined,true);
   box(-5.81,.56,3.03,.12,.98,1.40,honey);box(-5.17,1.08,3.03,1.40,.15,1.5,lightwood,undefined,true);
   for(const z of [2.35,3.71])box(-5.18,.56,z,1.35,.99,.12,honey);
@@ -269,12 +273,14 @@ export function createRoom(): THREE.Group {
   for (const z of [2.49,3.57])box(-4.52,.57,z,.15,.98,.28,honey);
   box(-4.52,.99,3.03,.15,.18,1.32,honey);
   // Wound sisal post and hanging felt ball.
+  piece='scratch-post';
   box(-5,.09,1.30,.80,.18,.81,teak,undefined,true);
   cyl(-5,.755,1.30,.31,1.18,'#b79669');
   for(let j=0;j<25;j++)cyl(-5,.22+j*.043,1.30,.322,.019,'#d0b58a');
   cyl(-5,1.37,1.30,.46,.10,lightwood);
   rod(-4.8,1.37,1.3,-4.74,.97,1.31,.01,cream);oval(-4.74,.91,1.31,.12,.14,.12,clay);
   // Small framed cat flap at the edge of the back wall.
+  piece=undefined;
   box(.95,.43,-4.34,.68,.82,.13,teak,undefined,true);
   box(.95,.39,-4.262,.51,.62,.033,'#415b50',undefined,true);
   box(.95,.132,-4.23,.5,.045,.035,brass);
@@ -282,19 +288,21 @@ export function createRoom(): THREE.Group {
   // Loomed carpet, tassels and communal coffee table.
   const rug=panel(wovenRug(),-.05,.022,1.30,5.5,3.8,-Math.PI/2);rug.userData.floor=true;
   for(let i=0;i<62;i++)for(const x of [-2.85,2.75])box(x,.018,-.55+i*.06,.13,.012,.026,'#e0bf91','floor');
-  const tx=-.1,tz=.60;
+  piece='coffee-table';const tx=-.1,tz=.60;
   for(const x of [tx-.55,tx+.55])for(const z of [tz-.33,tz+.33])rod(x,.57,z,x+(x-tx)*.18,.025,z+(z-tz)*.25,.053,teak);
   box(tx,.545,tz,1.28,.10,.82,teak,undefined,true);box(tx,.62,tz,1.52,.08,1.04,lightwood,'coffee-table',true);
   box(-.56,.689,.34,.34,.056,.25,'#42675d');box(-.56,.722,.34,.31,.012,.23,'#ded0ae');
   cup(.41,.66,.34,cream,.73);
+  piece='stool';
   for(const a of [0,2.09,4.18])rod(2.70+.23*Math.cos(a),.73,1.10+.23*Math.sin(a),2.70+.32*Math.cos(a),.02,1.10+.32*Math.sin(a),.054,teak);
-  cyl(2.70,.742,1.10,.86,.12,teak);cyl(2.70,.817,1.10,.82,.068,'#b78b62','stool');
+  cyl(2.70,.742,1.10,.86,.12,teak);cyl(2.70,.817,1.10,.82,.068,'#b78b62','stool');piece=undefined;
 
-  for(const {geo,mat,matrices,tag} of groups.values()){
+  for(const {geo,mat,matrices,tag,piece} of groups.values()){
     const mesh=new THREE.InstancedMesh(geo,mat,matrices.length);
     matrices.forEach((m,i)=>mesh.setMatrixAt(i,m));mesh.instanceMatrix.needsUpdate=true;
     mesh.receiveShadow=true;mesh.castShadow=true;
     if(tag==='floor')mesh.userData.floor=true;else if(tag)mesh.userData.perch=tag;
+    if(piece)mesh.userData.piece=piece;
     room.add(mesh);
   }
   return room;

@@ -44,6 +44,9 @@ import iconx9 from 'lucide-static/icons/plus.svg?raw';
 import iconv1 from 'lucide-static/icons/chevron-left.svg?raw';
 import iconv2 from 'lucide-static/icons/clapperboard.svg?raw';
 import iconv3 from 'lucide-static/icons/download.svg?raw';
+import iconv5 from 'lucide-static/icons/rotate-cw.svg?raw';
+import iconv6 from 'lucide-static/icons/undo-2.svg?raw';
+import iconv7 from 'lucide-static/icons/check.svg?raw';
 const icons: Record<string,string> = {
   'paw-print':icon0,
   'cat':icon1,
@@ -91,5 +94,8 @@ const icons: Record<string,string> = {
   'chevron-left':iconv1,
   'clapperboard':iconv2,
   'download':iconv3,
+  'rotate-cw':iconv5,
+  'undo-2':iconv6,
+  'check':iconv7,
 };
 export const icon = (name:string) => '<span aria-hidden="true" class="icon">' + icons[name] + '</span>';

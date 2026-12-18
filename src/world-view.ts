@@ -1,5 +1,4 @@
 import * as THREE from 'three'
-import { LITTER_SPOT, WATER_SPOT } from './layout'
 import type { createSimulation } from './simulation'
 
 type Simulation = ReturnType<typeof createSimulation>
@@ -40,12 +39,13 @@ export function createWorldView(scene: THREE.Scene, renderer: THREE.WebGLRendere
   water.add(new THREE.Mesh(new THREE.CylinderGeometry(.22, .19, .08, 24), mat('#c9d8dc')))
   const surface = new THREE.Mesh(new THREE.CircleGeometry(.18, 24), mat('#7fb0c9', { roughness: .1 }))
   surface.rotation.x = -Math.PI / 2; surface.position.y = .045; water.add(surface)
-  water.position.set(WATER_SPOT.x - .35, .04, WATER_SPOT.z)
+  // Built where they stand in the default room; the stage moves them with the layout.
+  water.position.set(-3.15, .04, -1.45); water.userData.piece = 'water'
   const tray = new THREE.Group()
   tray.add(new THREE.Mesh(new THREE.BoxGeometry(.75, .14, .55), mat('#8aa39b')))
   const litter = new THREE.Mesh(new THREE.BoxGeometry(.66, .02, .46), mat('#e8dcc2', { roughness: 1 }))
   litter.position.y = .065; tray.add(litter)
-  tray.position.set(LITTER_SPOT.x + .45, .07, LITTER_SPOT.z + .2)
+  tray.position.set(5.15, .07, 3.8); tray.userData.piece = 'litter'
   scene.add(water, tray)
 
   // Shelf props, each with an intact and a fallen look.

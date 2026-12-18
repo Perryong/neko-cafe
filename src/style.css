@@ -41,6 +41,13 @@ button[aria-pressed='true'] { background: var(--accent); border-color: var(--acc
   display: flex; gap: 6px; align-items: center; font-weight: 600;
 }
 .badge[hidden] { display: none; }
+.edit-bar { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); width: min(640px, calc(100% - 24px));
+  background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; box-shadow: 0 6px 22px #3d312722; }
+.edit-bar[hidden] { display: none; }
+.edit-note { margin: 0 0 8px; font-size: .88rem; color: var(--ink); min-height: 1.3em; }
+.edit-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.edit-actions .primary { margin-left: auto; background: var(--accent); color: #fff; border-color: var(--accent); }
+[inert] { opacity: .45; }
 .panel {
   grid-area: panel; background: var(--paper); border-left: 1px solid var(--line);
   padding: 14px; display: flex; flex-direction: column; gap: 14px; overflow: auto;
@@ -141,3 +148,8 @@ dialog.viewer[open] { display: grid; grid-template-rows: auto 1fr auto; }
 .viewer .scrub { flex: 1 1 180px; }
 .viewer .readout { min-width: 72px; font-variant-numeric: tabular-nums; }
 .viewer .toggle { font-size: .9rem; gap: 6px; color: inherit; }
+/* On narrow screens the stage is a short strip: dock the Rearrange bar to the bottom of the screen,
+   over the cat panel (which is disabled while rearranging), so the room stays in view. */
+@media (max-width: 760px) {
+  .edit-bar { position: fixed; left: 0; right: 0; bottom: 0; transform: none; width: auto; border-radius: 14px 14px 0 0; z-index: 5; }
+}

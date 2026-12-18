@@ -5,7 +5,7 @@ import {createSimulation, type Action, type Activity} from './simulation';
 import {createStage} from './stage';
 import {portrait} from './portraits';
 import {icon} from './icons';
-import {PERCHES, isWalkable, type Point} from './layout';
+import {DEFAULT_LAYOUT, PERCHES, PIECES, isWalkable, type PieceId, type Placement, type Point} from './layout';
 import {COATS, favorites, type Appearance, type Resident} from './residents';
 import {DEFAULT_SETTINGS, loadSave, openStorage, writeSave, type Settings} from './save';
 import {createAudio} from './audio';
@@ -20,7 +20,7 @@ const loaded = dev ? {status: 'fresh' as const, data: undefined} : loadSave(stor
 const seed = Number(params.get('seed')) || 7301;
 const settings: Settings = {...DEFAULT_SETTINGS, ...loaded.data?.settings};
 const sim = createSimulation(seed, loaded.data
-  ? {residents: loaded.data.residents, active: loaded.data.active, torn: loaded.data.world.torn}
+  ? {residents: loaded.data.residents, active: loaded.data.active, torn: loaded.data.world.torn, layout: loaded.data.world.layout}
   : Number(params.get('cats')) || 5,
   {time: settings.time, hour: settings.hour, weather: settings.weather, lights: settings.lights});
 sim.quiet = settings.quiet;
@@ -51,6 +51,7 @@ app.innerHTML = `
   <div class="time">
     <button id="residents-open">${icon('users')}<span>Residents</span></button>
     <button id="room-open">${icon('sun')}<span>Room</span></button>
+    <button id="rearrange">${icon('sofa')}<span>Rearrange</span></button>
     <button id="mute">${icon('volume-2')}<span>Mute</span></button>
     <button id="viewer-open">${icon('clapperboard')}<span>Motion viewer</span></button>
     <button id="tidy">${icon('sparkles')}<span>Tidy</span></button>
@@ -64,6 +65,16 @@ app.innerHTML = `
 <main class="stage" aria-describedby="help">
   <div class="cat-marker" aria-hidden="true"></div>
   <p id="paused-badge" class="badge" hidden>${icon('pause')} Paused</p>
+  <div class="edit-bar" role="toolbar" aria-label="Rearrange" hidden>
+    <p class="edit-note" aria-live="polite"></p>
+    <div class="edit-actions">
+      <button data-edit="rotate">${icon('rotate-cw')}<span>Rotate</span></button>
+      <button data-edit="undo">${icon('undo-2')}<span>Undo</span></button>
+      <button data-edit="reset">${icon('rotate-ccw')}<span>Reset layout</span></button>
+      <button data-edit="cancel">${icon('x')}<span>Cancel</span></button>
+      <button data-edit="done" class="primary">${icon('check')}<span>Done</span></button>
+    </div>
+  </div>
 </main>
 <aside class="panel">
   <h2 class="sr-only">Residents in the café</h2>
@@ -125,7 +136,7 @@ function persist() {
   const ok = writeSave(storage, {
     version: 1, active: sim.cats.map(c => c.id), residents: sim.residents,
     // An accelerated day saves where its clock has got to, so a reload carries on from there.
-    settings: {...settings, hour: settings.time === 'accelerated' ? sim.env.hour : settings.hour, speed, reduced: reduced.checked}, world: {torn: [...sim.torn]},
+    settings: {...settings, hour: settings.time === 'accelerated' ? sim.env.hour : settings.hour, speed, reduced: reduced.checked}, world: {torn: [...sim.torn], layout: sim.layout()},
   });
   if (!ok) warn(unavailable, false);
 }
@@ -344,6 +355,8 @@ pauseButton.addEventListener('click', () => setPaused(!paused));
 window.addEventListener('keydown', e => {
   // Café shortcuts stay out of every open dialog (Residents, Room, Motion viewer).
   if (document.querySelector('dialog[open]')) return;
+  if (editing) return editKey(e);
+  if (e.code === 'KeyE' && !(e.target instanceof HTMLInputElement) && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) return openEditor();
   if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement)) {
     e.preventDefault(); setPaused(!paused);
   }
@@ -352,6 +365,83 @@ window.addEventListener('keydown', e => {
   if (e.code === 'KeyV') toggleFollow();
 });
 $('#overview').addEventListener('click', () => toggleFollow(false));
+
+// --- Rearrange: move the furniture while time stands still ---------------------
+const editBar = $<HTMLDivElement>('.edit-bar'), editNote = $<HTMLParagraphElement>('.edit-note');
+let editing: {original: Placement[]; history: Placement[][]; wasPaused: boolean; chosen?: PieceId} | undefined;
+const pieceName = (id: PieceId) => PIECES.find(p => p.id === id)!.label;
+const capitalise = (s: string) => s[0].toUpperCase() + s.slice(1);
+function openEditor() {
+  if (editing) return;
+  editing = {original: sim.layout(), history: [], wasPaused: paused};
+  setPaused(true);
+  editBar.hidden = false;
+  for (const el of document.querySelectorAll<HTMLElement>('.bar .time, .panel')) el.inert = true;
+  stage.edit(true, {
+    pick: id => { editing!.chosen = id; stage.choose(id); editNote.textContent = `${capitalise(pieceName(id))} selected. Drag it, or press Rotate.`; },
+    drop: (id, x, z) => change(id, p => ({...p, x, z})),
+  });
+  editNote.textContent = 'Drag a piece of furniture to move it. Select one and press Rotate to turn it.';
+}
+/** Try a change to one piece; a refused change leaves the room as it was and says why. */
+function change(id: PieceId, update: (p: Placement) => Placement) {
+  if (!editing) return;
+  const now = sim.layout(), next = now.map(p => p.id === id ? update(p) : p);
+  editing.chosen = id; stage.choose(id);
+  apply(next, id, `Moved ${pieceName(id)}.`, now);
+}
+function apply(next: Placement[], id: PieceId | undefined, done: string, now = sim.layout()) {
+  const problem = sim.arrange(next, id);
+  if (problem) { editNote.textContent = problem; return false; }
+  editing!.history.push(now); editNote.textContent = done; return true;
+}
+function editAction(action: string) {
+  if (!editing) return;
+  const chosen = editing.chosen;
+  if (action === 'rotate') {
+    if (!chosen) { editNote.textContent = 'Select a piece of furniture first.'; return; }
+    change(chosen, p => ({...p, turn: ((p.turn + 1) % 4) as Placement['turn']}));
+    if (editNote.textContent?.startsWith('Moved')) editNote.textContent = `Turned ${pieceName(chosen)}.`;
+  }
+  if (action === 'undo') {
+    const previous = editing.history.pop();
+    if (!previous) { editNote.textContent = 'Nothing to undo.'; return; }
+    const problem = sim.arrange(previous);
+    if (problem) { editing.history.push(previous); editNote.textContent = problem; } else editNote.textContent = 'Undone.';
+  }
+  if (action === 'reset') apply(DEFAULT_LAYOUT, undefined, 'The furniture is back where it started.');
+  if (action === 'cancel') { sim.arrange(editing.original); closeEditor(); say('The room is as it was.'); }
+  if (action === 'done') { closeEditor(); say('The cats look around the new room.'); }
+}
+function closeEditor() {
+  if (!editing) return;
+  const wasPaused = editing.wasPaused;
+  editing = undefined;
+  sim.replan();
+  stage.edit(false);
+  editBar.hidden = true;
+  for (const el of document.querySelectorAll<HTMLElement>('.bar .time, .panel')) el.inert = false;
+  setPaused(wasPaused);
+  persist();
+}
+function editKey(e: KeyboardEvent) {
+  if (e.target instanceof HTMLButtonElement && (e.code === 'Enter' || e.code === 'Space')) return;
+  const step = .25, chosen = editing?.chosen;
+  const nudge: Record<string, [number, number]> = {ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step]};
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') editAction('undo');
+  else if (e.ctrlKey || e.metaKey || e.altKey) return;
+  else if (e.code === 'KeyR') editAction('rotate');
+  else if (e.code === 'Escape') editAction('cancel');
+  else if (e.code === 'Enter') editAction('done');
+  else if (nudge[e.code] && chosen) { const [dx, dz] = nudge[e.code]; change(chosen, p => ({...p, x: p.x + dx, z: p.z + dz})); }
+  else if (e.code !== 'Space') return;
+  e.preventDefault();
+}
+editBar.addEventListener('click', e => {
+  const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-edit]');
+  if (b) editAction(b.dataset.edit!);
+});
+$('#rearrange').addEventListener('click', openEditor);
 const reduced = $<HTMLInputElement>('#reduced');
 const speedButton = $<HTMLButtonElement>('#speed');
 function showSpeed() {
@@ -420,4 +510,4 @@ $('#viewer-open').addEventListener('click', () => {
 renderRoster();
 select(selected);
 // Test/benchmark hook.
-Object.assign(window, {neko: {sim, stage, audio, get viewer() { return viewer; }, save: persist, state: () => ({paused, following, selected, speed})}});
+Object.assign(window, {neko: {sim, stage, audio, get viewer() { return viewer; }, save: persist, state: () => ({paused, following, selected, speed, editing: !!editing}), defaultLayout: DEFAULT_LAYOUT}});

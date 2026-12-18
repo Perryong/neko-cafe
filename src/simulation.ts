@@ -1,4 +1,4 @@
-import { BOX_INSIDE, distance, FLAP, HIDE_SPOT, isWalkable, LITTER_SPOT, PERCHES, POST_SPOT, route, WATER_SPOT, WINDOW_SPOT, type Perch, type Point } from './layout'
+import { applyLayout, BOX_INSIDE, currentLayout, DEFAULT_LAYOUT, distance, FLAP, HIDE_SPOT, isWalkable, layoutProblem, LITTER_SPOT, PERCHES, POST_SPOT, reachable, route, WATER_SPOT, WINDOW_SPOT, type PieceId, type Perch, type Placement, type Point } from './layout'
 import { createEnvironment, type EnvSettings } from './environment'
 import { addMoment, adjustAffinity, createResident, favorites, PLUSH_IDS, slug, type Resident } from './residents'
 
@@ -28,7 +28,7 @@ interface Mind {
 }
 /** One encounter shared by both cats' minds. */
 interface Encounter { a:Cat; b:Cat; phase:'approach'|'groom'|'chase'|'stare'|'swat'; arrived:number }
-export type Population = number | { residents: Resident[]; active: string[]; torn?: string[] }
+export type Population = number | { residents: Resident[]; active: string[]; torn?: string[]; layout?: Placement[] }
 const TICK=1/60, MAX=100, COMMAND_GRACE=10
 const starts=[{x:-1.7,z:1.95},{x:1.24,z:-.65},{x:.85,z:2.75},{x:-5.1,z:-1.5},{x:3.8,z:.08}]
 const clamp=(v:number)=>Math.max(0,Math.min(1,v))
@@ -37,6 +37,8 @@ const SLOTS=[[0,0],[0,.5],[0,-.5],[.5,0],[.5,.5],[.5,-.5]]
 const capital=(s:string)=>s[0].toUpperCase()+s.slice(1)
 
 export function createSimulation(seed=7301, population:Population=5, envSettings:Partial<EnvSettings>={}) {
+  // The room is shared module data; each simulation starts from its own layout.
+  applyLayout(typeof population==='object' && population.layout ? population.layout : DEFAULT_LAYOUT)
   let state=seed>>>0, remainder=0
   const random=()=>{ state=(Math.imul(1664525,state)+1013904223)>>>0; return state/4294967296 }
   function randomFloor():Point {
@@ -70,7 +72,7 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
   // Without settings the room sits in a neutral, fixed daytime so runs are repeatable.
   const env=createEnvironment(seed,{time:'manual',hour:10,weather:'cloudy',lights:true,...envSettings})
   let thunderSeen=0
-  const sim={env,cats,residents,ball,toys,props,marks,torn,quiet:false,treat,time:0,version:0,command,step,admit,leave,reorder,rename,meet,tidy,available}
+  const sim={env,cats,residents,ball,toys,props,marks,torn,quiet:false,treat,time:0,version:0,command,step,admit,leave,reorder,rename,meet,tidy,available,arrange,replan,layout:currentLayout}
 
   function spawn(r:Resident, at:Point, activity:Activity, sitting?:Perch, heading=random()*6.28) {
     const cat:Cat={id:r.id,name:r.name,resident:r,...at,y:sitting?.landing.y??0,heading,activity,activityTime:0,jumpProgress:0,variant:0}
@@ -94,6 +96,8 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
     // Reload into safe resting positions on the floor.
     for(const r of residents) if(active.has(r.id) && cats.length<MAX) spawn(r,randomFloor(),'resting')
     for(const id of population.torn??[]) tear(id)
+    // A saved layout may have furniture where toys start.
+    settleItems()
   }
 
   const mind=(c:Cat)=>minds.get(c.id)!
@@ -298,7 +302,12 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
       const g=m.goal; m.goal=undefined
       pose(c,g.activity,g.duration)
       if(g.activity==='boxed') Object.assign(c,BOX_INSIDE)
-      if(g.activity==='scratching') marks.push({x:-4.62,y:.35+random()*.7,z:1.1+random()*.4,age:0})
+      if(g.activity==='scratching'){
+        // Marks go on the post's face toward the scratching spot, wherever the post stands.
+        const post=currentLayout().find(p=>p.id==='scratch-post')!, d=distance(POST_SPOT,post)||1
+        const ux=(POST_SPOT.x-post.x)/d, uz=(POST_SPOT.z-post.z)/d, y=.35+random()*.7, side=random()*.4-.2
+        marks.push({x:post.x+ux*.38-uz*side,y,z:post.z+uz*.38+ux*side,age:0})
+      }
       if(g.activity==='drinking') c.resident.needs.hunger=clamp(c.resident.needs.hunger-.15)
       return
     }
@@ -518,6 +527,61 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
     sortCats(); sim.version++
   }
   /** Names are unique across residents, ignoring case and outer spaces. */
+  /** Nearest free floor to `p`, searching outward in 0.1 m rings up to 3 m. */
+  function nearestFree(p:Point):Point|undefined {
+    if(isWalkable(p)) return {x:p.x,z:p.z}
+    for(let r=.1;r<=3;r+=.1) for(let k=0;k<24;k++){
+      const q={x:p.x+r*Math.sin(k*Math.PI/12),z:p.z+r*Math.cos(k*Math.PI/12)}
+      if(isWalkable(q)) return q
+    }
+  }
+  /**
+   * Rearrange the furniture. Returns why not, changing nothing, or null once applied.
+   * Cats on a moved perch or in the box ride along; cats and things left under furniture are set down beside it.
+   */
+  function arrange(layout:Placement[],moving?:PieceId):string|null {
+    const problem=layoutProblem(layout,moving)
+    if(problem) return problem
+    const before=currentLayout(), inside={...BOX_INSIDE}
+    const boxed=cats.filter(c=>c.y===0 && !mind(c).jump && !isWalkable(c) && distance(c,inside)<.9)
+    applyLayout(layout)
+    const floor=cats.filter(c=>!mind(c).sitting && !mind(c).jump && !boxed.includes(c))
+    const spots=floor.map(c=>nearestFree(c))
+    const stuck=floor.find((c,i)=>!spots[i] || !reachable(spots[i]!,FLAP))
+    if(stuck){applyLayout(before); return `That would shut ${stuck.name} in.`}
+    floor.forEach((c,i)=>Object.assign(c,spots[i]))
+    for(const c of boxed) Object.assign(c,{x:c.x+BOX_INSIDE.x-inside.x,z:c.z+BOX_INSIDE.z-inside.z})
+    for(const c of cats){
+      const m=mind(c)
+      if(m.sitting && !m.jump) Object.assign(c,seatOf(m.sitting,c))
+      if(m.jump) m.jump.end=m.jump.perch?seatOf(m.jump.perch,c):{...(nearestFree(m.jump.end)??m.jump.end),y:0}
+    }
+    settleItems()
+    // Scratch marks belong to the post's old place.
+    const post=(l:Placement[])=>JSON.stringify(l.find(p=>p.id==='scratch-post'))
+    if(post(before)!==post(layout)) marks.length=0
+    sim.version++
+    return null
+  }
+  /** Toys, their homes, the treat dish and fallen props never rest inside furniture. */
+  function settleItems() {
+    for(const t of toys){
+      if(!t.holder) Object.assign(t,nearestFree(t)??{})
+      t.home=nearestFree(t.home)??t.home
+    }
+    if(treat.active) Object.assign(treat,nearestFree(treat)??{})
+    for(const p of props) if(p.state!=='shelf') Object.assign(p,nearestFree(p)??{})
+  }
+  /** After rearranging, every cat drops what it was doing and chooses afresh; jumps finish first. */
+  function replan() {
+    for(const c of cats){
+      const m=mind(c)
+      if(m.jump){m.deferred=undefined; continue}
+      if(m.meet) cancelMeet(m.meet)
+      release(c,m)
+      if(!m.sitting && c.activity!=='boxed') pose(c,'resting',.5+random())
+    }
+  }
   function rename(id:string,name:string):boolean {
     const r=residents.find(r=>r.id===id), key=name.trim().toLowerCase()
     if(!r) return false
