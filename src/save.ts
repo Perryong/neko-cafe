@@ -1,5 +1,6 @@
 import { COATS, ID_PATTERN, PLUSH_IDS, type Resident } from './residents'
 import { WEATHERS, type TimeMode, type Weather } from './environment'
+import { DEFAULT_LAYOUT, isLayout, layoutProblem, type Placement } from './layout'
 
 export const SAVE_KEY = 'neko-cafe/save'
 export const SAVE_VERSION = 1
@@ -10,7 +11,7 @@ export interface Settings {
   time: TimeMode; hour: number; weather: Weather; lights: boolean; quiet: boolean; muted: boolean
 }
 export const DEFAULT_SETTINGS: Settings = { speed: 1, reduced: false, time: 'local', hour: 12, weather: 'clear', lights: true, quiet: false, muted: false }
-export interface World { torn: string[] }
+export interface World { torn: string[]; layout: Placement[] }
 export interface SaveData { version: 1; active: string[]; residents: Resident[]; settings: Settings; world: World }
 export type SaveStatus = 'fresh' | 'ok' | 'recovered' | 'unavailable'
 
@@ -103,5 +104,10 @@ function read(storage: Storage): { data?: SaveData; status: SaveStatus } {
   const tornRaw: unknown[] = Array.isArray(raw.world?.torn) ? raw.world.torn : raw.world === undefined ? [] : fix(raw.world?.torn, [])
   const torn = [...new Set(tornRaw.filter((t): t is string => typeof t === 'string' && (PLUSH_IDS as readonly string[]).includes(t)))]
   if (torn.length !== tornRaw.length) repaired = true
-  return { data: { version: 1, active, residents, settings, world: { torn } }, status: repaired ? 'recovered' : 'ok' }
+  // A layout written before rearranging existed is simply the default room.
+  const saved = raw.world?.layout
+  const layout = saved === undefined ? DEFAULT_LAYOUT.map(p => ({ ...p }))
+    : isLayout(saved) && !layoutProblem(saved) ? saved.map(({ id, x, z, turn }) => ({ id, x, z, turn }))
+    : fix(saved, DEFAULT_LAYOUT.map(p => ({ ...p })))
+  return { data: { version: 1, active, residents, settings, world: { torn, layout } }, status: repaired ? 'recovered' : 'ok' }
 }

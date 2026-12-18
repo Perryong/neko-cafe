@@ -20,7 +20,7 @@ const loaded = dev ? {status: 'fresh' as const, data: undefined} : loadSave(stor
 const seed = Number(params.get('seed')) || 7301;
 const settings: Settings = {...DEFAULT_SETTINGS, ...loaded.data?.settings};
 const sim = createSimulation(seed, loaded.data
-  ? {residents: loaded.data.residents, active: loaded.data.active, torn: loaded.data.world.torn}
+  ? {residents: loaded.data.residents, active: loaded.data.active, torn: loaded.data.world.torn, layout: loaded.data.world.layout}
   : Number(params.get('cats')) || 5,
   {time: settings.time, hour: settings.hour, weather: settings.weather, lights: settings.lights});
 sim.quiet = settings.quiet;
@@ -125,7 +125,7 @@ function persist() {
   const ok = writeSave(storage, {
     version: 1, active: sim.cats.map(c => c.id), residents: sim.residents,
     // An accelerated day saves where its clock has got to, so a reload carries on from there.
-    settings: {...settings, hour: settings.time === 'accelerated' ? sim.env.hour : settings.hour, speed, reduced: reduced.checked}, world: {torn: [...sim.torn]},
+    settings: {...settings, hour: settings.time === 'accelerated' ? sim.env.hour : settings.hour, speed, reduced: reduced.checked}, world: {torn: [...sim.torn], layout: sim.layout()},
   });
   if (!ok) warn(unavailable, false);
 }

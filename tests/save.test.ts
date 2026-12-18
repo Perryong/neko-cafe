@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import { loadSave, writeSave, SAVE_KEY, BACKUP_KEY, DEFAULT_SETTINGS, type SaveData } from '../src/save'
 import { addMoment, createResident } from '../src/residents'
+import { DEFAULT_LAYOUT } from '../src/layout'
 
 function memory(): Storage {
   const m = new Map<string, string>()
@@ -14,7 +15,7 @@ function sample(): SaveData {
   const residents = [0, 1, 2, 3, 4].map(i => { const r = createResident(3, i, taken); taken.add(r.id); return r })
   residents[0].affinity[residents[1].id] = .4
   addMoment(residents[0], 12, 'Groomed Sesame.')
-  return { version: 1, active: residents.map(r => r.id), residents, settings: { ...DEFAULT_SETTINGS }, world: { torn: [] } }
+  return { version: 1, active: residents.map(r => r.id), residents, settings: { ...DEFAULT_SETTINGS }, world: { torn: [], layout: DEFAULT_LAYOUT.map(p => ({ ...p })) } }
 }
 
 test('round trip', () => {
@@ -93,12 +94,12 @@ test('world round trip and repair', () => {
   s.setItem(SAVE_KEY, JSON.stringify(data))
   const loaded = loadSave(s)
   expect(loaded.status).toBe('recovered')
-  expect(loaded.data!.world).toEqual({ torn: ['fish'] })
+  expect(loaded.data!.world).toEqual({ torn: ['fish'], layout: DEFAULT_LAYOUT })
   delete data.world
   s.setItem(SAVE_KEY, JSON.stringify(data))
   const plain = loadSave(s)
   expect(plain.status).toBe('ok')
-  expect(plain.data!.world).toEqual({ torn: [] })
+  expect(plain.data!.world).toEqual({ torn: [], layout: DEFAULT_LAYOUT })
 })
 
 test('settings defaults and repair', () => {
@@ -132,4 +133,33 @@ test('names are trimmed around the 20-character cut', () => {
   data.residents[0].name = '   ' + 'A'.repeat(19) + '  B'
   writeSave(s, data)
   expect(loadSave(s).data!.residents[0].name).toBe('A'.repeat(19))
+})
+
+const shifted = () => DEFAULT_LAYOUT.map(p => p.id === 'palm' ? { ...p, z: p.z + 1 } : { ...p })
+
+test('a moved layout round-trips', () => {
+  const s = memory(), data = sample()
+  data.world.layout = shifted()
+  writeSave(s, data)
+  const loaded = loadSave(s)
+  expect(loaded.status).toBe('ok')
+  expect(loaded.data!.world.layout).toEqual(shifted())
+})
+
+test('an old save gets the default layout without a repair', () => {
+  const s = memory(), data: any = sample()
+  delete data.world.layout
+  writeSave(s, data)
+  const loaded = loadSave(s)
+  expect(loaded.status).toBe('ok')
+  expect(loaded.data!.world.layout).toEqual(DEFAULT_LAYOUT)
+})
+
+test('an impossible layout falls back to the default', () => {
+  const s = memory(), data = sample()
+  data.world.layout = DEFAULT_LAYOUT.map(p => p.id === 'stool' ? { ...p, x: 9 } : { ...p })
+  writeSave(s, data)
+  const loaded = loadSave(s)
+  expect(loaded.status).toBe('recovered')
+  expect(loaded.data!.world.layout).toEqual(DEFAULT_LAYOUT)
 })
