@@ -127,3 +127,13 @@ test('dragging the hour saves once', async ({page}) => {
   await room(page).getByLabel('Hour').evaluate((el: HTMLInputElement) => el.dispatchEvent(new Event('change', {bubbles: true})));
   expect(await page.evaluate(() => (window as any).saves)).toBe(1);
 });
+
+test('a first click while paused starts sound on resume', async ({page}) => {
+  await page.evaluate(() => Object.assign((window as any).neko.sim.env, {time: 'manual', hour: 12, weather: 'stormy'}));
+  await page.keyboard.press('Space');
+  await expect(page.getByRole('button', {name: 'Resume'})).toBeVisible();
+  // The Space press is itself the first gesture: sound may be set up, but stays silent while paused.
+  expect(await sound(page)).not.toBe('running');
+  await page.getByRole('button', {name: 'Resume'}).click();
+  await expect.poll(() => sound(page)).toBe('running');
+});
