@@ -1,4 +1,4 @@
-import { COATS, type Resident } from './residents'
+import { COATS, ID_PATTERN, PLUSH_IDS, type Resident } from './residents'
 import { WEATHERS, type TimeMode, type Weather } from './environment'
 
 export const SAVE_KEY = 'neko-cafe/save'
@@ -56,7 +56,7 @@ function read(storage: Storage): { data?: SaveData; status: SaveStatus } {
   }
   const residents: Resident[] = []
   for (const r of Array.isArray(raw?.residents) ? raw.residents : fix(raw?.residents, [])) {
-    if (typeof r?.id !== 'string' || typeof r?.name !== 'string' || !r.name.trim() || residents.some(o => o.id === r.id)) {
+    if (typeof r?.id !== 'string' || !ID_PATTERN.test(r.id) || typeof r?.name !== 'string' || !r.name.trim() || residents.some(o => o.id === r.id)) {
       repaired = true; continue
     }
     const a = r.appearance ?? {}, t = r.temperament ?? {}, n = r.needs ?? {}
@@ -64,7 +64,7 @@ function read(storage: Storage): { data?: SaveData; status: SaveStatus } {
       .filter((m: any) => typeof m?.text === 'string' && typeof m?.time === 'number' || (repaired = true, false))
     if (journal.length > 6) repaired = true
     residents.push({
-      id: r.id, name: r.name.slice(0, 20),
+      id: r.id, name: fix(r.name, r.name.trim().slice(0, 20).trim()),
       appearance: {
         coat: fix(a.coat, COATS.includes(a.coat) ? a.coat : 'ginger'),
         collar: fix(a.collar, /^#[0-9a-f]{6}$/i.test(a.collar) ? a.collar : '#c9773a'),
@@ -100,9 +100,8 @@ function read(storage: Storage): { data?: SaveData; status: SaveStatus } {
     quiet: added(s.quiet, typeof s.quiet === 'boolean', false),
     muted: added(s.muted, typeof s.muted === 'boolean', false),
   }
-  const PLUSH = ['fish', 'mouse']
   const tornRaw: unknown[] = Array.isArray(raw.world?.torn) ? raw.world.torn : raw.world === undefined ? [] : fix(raw.world?.torn, [])
-  const torn = [...new Set(tornRaw.filter((t): t is string => typeof t === 'string' && PLUSH.includes(t)))]
+  const torn = [...new Set(tornRaw.filter((t): t is string => typeof t === 'string' && (PLUSH_IDS as readonly string[]).includes(t)))]
   if (torn.length !== tornRaw.length) repaired = true
   return { data: { version: 1, active, residents, settings, world: { torn } }, status: repaired ? 'recovered' : 'ok' }
 }

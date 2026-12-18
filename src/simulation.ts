@@ -1,6 +1,6 @@
 import { BOX_INSIDE, distance, FLAP, HIDE_SPOT, isWalkable, LITTER_SPOT, PERCHES, POST_SPOT, route, WATER_SPOT, WINDOW_SPOT, type Perch, type Point } from './layout'
 import { createEnvironment, type EnvSettings } from './environment'
-import { addMoment, adjustAffinity, createResident, favorites, type Resident } from './residents'
+import { addMoment, adjustAffinity, createResident, favorites, PLUSH_IDS, type Resident } from './residents'
 
 export type Activity='walking'|'running'|'resting'|'grooming'|'perching'|'jumping'|'petting'|'eating'|'playing'
   |'socializing'|'staring'|'swatting'|'chasing'|'carrying'|'tugging'
@@ -50,7 +50,7 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
   const seats=new Map<string,number>()
   const toy=(id:string,kind:Toy['kind'],x:number,z:number,active:boolean):Toy=>({id,kind,x,z,vx:0,vz:0,active,home:{x,z}})
   const ball=toy('ball','ball',1.64,1.78,false)
-  const toys=[ball,toy('fish','plush',-2.6,3.4,true),toy('mouse','plush',4.3,2.8,true),toy('lure','lure',0,3.6,false)]
+  const toys=[ball,toy(PLUSH_IDS[0],'plush',-2.6,3.4,true),toy(PLUSH_IDS[1],'plush',4.3,2.8,true),toy('lure','lure',0,3.6,false)]
   const lure=toys[3]
   const torn:string[]=[]
   function tear(id:string) {
@@ -514,12 +514,14 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
     residents.splice(0,residents.length,...order)
     sortCats(); sim.version++
   }
-  function rename(id:string,name:string) {
-    const r=residents.find(r=>r.id===id)
-    if(!r) return
-    r.name=name
+  /** Names are unique across residents, ignoring case and outer spaces. */
+  function rename(id:string,name:string):boolean {
+    const r=residents.find(r=>r.id===id), key=name.trim().toLowerCase()
+    if(!r || residents.some(o=>o!==r && o.name.trim().toLowerCase()===key)) return false
+    name=name.trim(); r.name=name
     const c=cats.find(c=>c.id===id); if(c) c.name=name
     sim.version++
+    return true
   }
   function note(c:Cat,text:string) {addMoment(c.resident,sim.time,text); sim.version++}
   /** A rest of 4 s or more on a perch counts toward a favorite spot. */

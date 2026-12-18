@@ -115,3 +115,21 @@ test('settings defaults and repair', () => {
   expect(fixed.data!.settings.weather).toBe('clear')
   expect(fixed.data!.settings.hour).toBe(24)
 })
+
+test('bad resident ids are dropped', () => {
+  const s = memory(), data = sample()
+  data.residents[1].id = 'x" onclick="alert(1)'
+  data.active[1] = data.residents[1].id
+  writeSave(s, data)
+  const loaded = loadSave(s)
+  expect(loaded.status).toBe('recovered')
+  expect(loaded.data!.residents.map(r => r.id)).not.toContain('x" onclick="alert(1)')
+  expect(loaded.data!.residents).toHaveLength(4)
+})
+
+test('names are trimmed around the 20-character cut', () => {
+  const s = memory(), data = sample()
+  data.residents[0].name = '   ' + 'A'.repeat(19) + '  B'
+  writeSave(s, data)
+  expect(loadSave(s).data!.residents[0].name).toBe('A'.repeat(19))
+})

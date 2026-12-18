@@ -301,8 +301,12 @@ function showEditor(r: Resident) {
     e.preventDefault();
     const name = field('name').value.trim();
     if (!name) { form.querySelector('.error')!.textContent = "Name can't be empty."; return; }
+    if (!sim.rename(r.id, name)) {
+      const other = sim.residents.find(o => o !== r && o.name.toLowerCase() === name.toLowerCase());
+      form.querySelector('.error')!.textContent = `Another cat is already called ${other?.name ?? name}.`;
+      return;
+    }
     Object.assign(r.appearance, draft);
-    sim.rename(r.id, name);
     detail.innerHTML = '';
     rosterChanged();
   });

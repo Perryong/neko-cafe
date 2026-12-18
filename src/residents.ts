@@ -13,6 +13,8 @@ export interface Resident {
   toys: Record<string, number>
 }
 
+/** Plush toys that can be torn; the save keeps which ones are. */
+export const PLUSH_IDS = ['fish', 'mouse'] as const
 export const COATS: Coat[] = ['ginger','tuxedo','cream','tabby','calico']
 export const STARTER_NAMES = ['Miso','Sesame','Mochi','Olive','Maple']
 const NAMES = ['Biscuit','Tofu','Udon','Pepper','Juniper','Clove','Nori','Hazel','Pickle','Saffron','Bean','Tansy',
@@ -20,6 +22,8 @@ const NAMES = ['Biscuit','Tofu','Udon','Pepper','Juniper','Clove','Nori','Hazel'
   'Matcha','Barley','Poppy','Truffle','Quince','Ginger Snap']
 const COLLARS = ['#c9773a','#4f7f74','#b0505a','#3f5d8a','#d8a93b']
 
+/** IDs are slugs, so they are safe inside markup attributes and selectors. */
+export const ID_PATTERN = /^[a-z0-9-]{1,64}$/
 const slug = (name: string) => name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'cat'
 
 export function createResident(seed: number, index: number, taken: Set<string>): Resident {

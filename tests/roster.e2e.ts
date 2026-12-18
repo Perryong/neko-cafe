@@ -73,6 +73,15 @@ test('rename trims and rejects blank', async ({page}) => {
   await expect(page.locator('#name')).toHaveText('Pudding');
 });
 
+test('rename refuses a name another cat has', async ({page}) => {
+  await openResidents(page);
+  await row(page, 'sesame').getByRole('button', {name: 'Edit'}).click();
+  await dialog(page).getByLabel('Name').fill('miso');
+  await dialog(page).getByRole('button', {name: 'Save'}).click();
+  await expect(dialog(page)).toContainText('Another cat is already called Miso.');
+  await expect(row(page, 'sesame')).toContainText('Sesame');
+});
+
 test('last cat stays; followed cat leaving returns to overview', async ({page}) => {
   await page.getByRole('option', {name: 'Miso'}).click();
   await page.getByRole('button', {name: 'Follow'}).click();
