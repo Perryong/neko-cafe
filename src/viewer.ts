@@ -66,10 +66,16 @@ export function openViewer(host: HTMLElement, onExit: () => void) {
   const FRONT = 0x3f9d5a, HIND = 0xc4453c, HOCK = 0x2bb5c9
   let prints: { frame: number; mesh: THREE.Mesh }[] = [], trails: THREE.Line[] = []
   const printGeo = new THREE.CircleGeometry(.035, 12)
+  // Shared by every rebuild, so switching clips adds nothing new.
+  const printMat = (color: number) => new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: .85 })
+  const frontPrint = printMat(FRONT), hindPrint = printMat(HIND)
+  const shoulderTrail = lineMat(0xe0912f), hipTrail = lineMat(0x8a5bc4)
+  const probe = createCat(LOOKS[0])
 
   let clip: ClipName = 'walk', frame = 0, playing = true, len = clipLength(clip)
   const groundAt = (x: number) => block.visible && Math.abs(x - BLOCK.x) <= BLOCK.width / 2 ? BLOCK.height : 0
   function build() {
+    for (const t of trails) t.geometry.dispose()
     overlay.clear(); prints = []; trails = []
     len = clipLength(clip)
     block.visible = clip.startsWith('jump')
@@ -78,13 +84,12 @@ export function openViewer(host: HTMLElement, onExit: () => void) {
     joints.disabled = count !== 1
     if (joints.disabled) joints.checked = false
     const touching = new Set<string>(), trailPts: THREE.Vector3[][] = []
-    const probe = createCat(LOOKS[0])
     for (let f = 0; f < len; f++) sampleClip(clip, f).forEach((c, i) => {
       const j = pose(probe, c)
       for (const k of PAWS) {
         const id = `${i}${k}`, down = j[k].y - groundAt(j[k].x) < CONTACT
         if (down && !touching.has(id)) {
-          const mesh = new THREE.Mesh(printGeo, new THREE.MeshBasicMaterial({ color: k.startsWith('pawF') ? FRONT : HIND, depthTest: false, transparent: true, opacity: .85 }))
+          const mesh = new THREE.Mesh(printGeo, k.startsWith('pawF') ? frontPrint : hindPrint)
           mesh.rotation.x = -Math.PI / 2; mesh.position.set(j[k].x, groundAt(j[k].x) + .004, j[k].z); mesh.renderOrder = 2
           overlay.add(mesh); prints.push({ frame: f, mesh })
         }
@@ -94,7 +99,7 @@ export function openViewer(host: HTMLElement, onExit: () => void) {
       ;(trailPts[i * 2] ??= []).push(mid(j.shoulderL, j.shoulderR)); (trailPts[i * 2 + 1] ??= []).push(mid(j.hipL, j.hipR))
     })
     trailPts.forEach((pts, n) => {
-      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), lineMat(n % 2 ? 0x8a5bc4 : 0xe0912f))
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), n % 2 ? hipTrail : shoulderTrail)
       line.renderOrder = 3; overlay.add(line); trails.push(line)
     })
     show()
@@ -175,6 +180,6 @@ export function openViewer(host: HTMLElement, onExit: () => void) {
   dialog.showModal()
   return {
     close,
-    state: () => ({ clip, frame, playing, pose: poseText }),
+    state: () => ({ clip, frame, playing, pose: poseText, memory: { ...renderer.info.memory } }),
   }
 }

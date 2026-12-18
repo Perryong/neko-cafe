@@ -115,3 +115,11 @@ test('toys and tidy are reachable', async ({page}) => {
   await page.getByRole('button', {name: 'Tidy'}).click();
   await expect(page.getByRole('status')).toContainText('tid');
 });
+
+test('cats that leave free their graphics memory', async ({page}) => {
+  const textures = () => page.evaluate(() => (window as any).neko.stage.memory().textures);
+  await page.waitForTimeout(300);
+  const before = await textures();
+  await page.evaluate(() => { const n = (window as any).neko; for (const id of ['miso', 'sesame', 'mochi']) n.sim.leave(id); });
+  await expect.poll(textures).toBe(before - 3);
+});

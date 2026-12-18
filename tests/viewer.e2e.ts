@@ -69,3 +69,18 @@ test('viewer restores café state', async ({page}) => {
   await expect.poll(() => page.evaluate(() => (window as any).neko.sim.time)).toBeGreaterThan(t1);
   expect(await page.evaluate(() => (window as any).neko.viewer)).toBeUndefined();
 });
+
+test('switching clips does not pile up graphics memory', async ({page}) => {
+  await open(page, 'walk');
+  await viewer(page).getByLabel('Shoulder and hip paths').check();
+  await viewer(page).getByLabel('Paw contacts').check();
+  const cycle = async () => {
+    for (const clip of ['walk', 'turn', 'crossing', 'jump-up', 'jump-down', 'grooming']) {
+      await viewer(page).getByLabel('Clip').selectOption(clip);
+      await page.waitForTimeout(60);
+    }
+    return (await vstate(page)).memory.geometries;
+  };
+  const first = await cycle();
+  expect(await cycle()).toBe(first);
+});
