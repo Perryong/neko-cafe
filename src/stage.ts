@@ -271,6 +271,8 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
       if(on&&!editing){
         saved={position:camera.position.clone(),target:controls.target.clone(),zoom:camera.zoom,following};
         editing=hooks;pressed.clear();
+        // A pointer still down from before can't finish its café gesture; forget it.
+        pointers.clear();multi=false;toy=false;
         controls.enabled=false;controls.minPolarAngle=0;controls.target.set(0,0,.8);camera.position.set(0,30,6.8);
         camera.zoom=1;camera.updateProjectionMatrix();controls.update();
       }else if(!on&&editing){

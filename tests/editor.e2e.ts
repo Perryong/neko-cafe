@@ -107,3 +107,15 @@ test('space does not resume while rearranging', async ({page}) => {
   await page.keyboard.press('Escape');
   await expect(bar(page)).toBeHidden();
 });
+
+test('a pointer held while entering rearrange does not break cat taps', async ({page}) => {
+  const canvas = (await page.locator('canvas').boundingBox())!;
+  await page.mouse.move(canvas.x + 30, canvas.y + 30);
+  await page.mouse.down();
+  await page.keyboard.press('e');
+  await page.mouse.up();
+  await bar(page).getByRole('button', {name: 'Done'}).click();
+  const spot = await screen(page, -2.5, .2);
+  await page.mouse.click(spot.x, spot.y);
+  await expect(page.locator('#feedback')).toContainText('wanders over');
+});

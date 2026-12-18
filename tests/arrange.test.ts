@@ -113,3 +113,26 @@ test('replan drops walks in progress', () => {
   sim.replan()
   expect(cat.activity).not.toBe('walking')
 })
+
+test('scratch marks appear on the moved post', () => {
+  const sim = createSimulation(6, 5)
+  expect(sim.arrange(moved('scratch-post', { x: 2, z: -.5, turn: 1 }))).toBeNull()
+  sim.replan()
+  for (let i = 0; i < 6000 && !sim.marks.length; i++) {
+    if (i % 600 === 0) sim.cats.forEach((c, k) => Object.assign(c.resident.needs,
+      { hunger: (k * .21 + i / 6000) % 1, fatigue: (k * .37 + .3) % 1, curiosity: (k * .53 + .5) % 1 }))
+    sim.step(.1)
+  }
+  expect(sim.marks.length).toBeGreaterThan(0)
+  for (const m of sim.marks) expect(distance(m, { x: 2, z: -.5 })).toBeLessThan(.6)
+})
+
+test('a saved layout never starts toys inside furniture', () => {
+  const layout = moved('stool', { x: 4.3, z: 2.6 })
+  const a = createSimulation(3, 5)
+  const sim = createSimulation(3, { residents: a.residents, active: a.cats.map(c => c.id), torn: ['fish'], layout })
+  for (const t of sim.toys) {
+    expect(isWalkable(t), t.id).toBe(true)
+    expect(isWalkable(t.home), t.id + ' home').toBe(true)
+  }
+})

@@ -96,6 +96,8 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
     // Reload into safe resting positions on the floor.
     for(const r of residents) if(active.has(r.id) && cats.length<MAX) spawn(r,randomFloor(),'resting')
     for(const id of population.torn??[]) tear(id)
+    // A saved layout may have furniture where toys start.
+    settleItems()
   }
 
   const mind=(c:Cat)=>minds.get(c.id)!
@@ -300,7 +302,12 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
       const g=m.goal; m.goal=undefined
       pose(c,g.activity,g.duration)
       if(g.activity==='boxed') Object.assign(c,BOX_INSIDE)
-      if(g.activity==='scratching') marks.push({x:-4.62,y:.35+random()*.7,z:1.1+random()*.4,age:0})
+      if(g.activity==='scratching'){
+        // Marks go on the post's face toward the scratching spot, wherever the post stands.
+        const post=currentLayout().find(p=>p.id==='scratch-post')!, d=distance(POST_SPOT,post)||1
+        const ux=(POST_SPOT.x-post.x)/d, uz=(POST_SPOT.z-post.z)/d, y=.35+random()*.7, side=random()*.4-.2
+        marks.push({x:post.x+ux*.38-uz*side,y,z:post.z+uz*.38+ux*side,age:0})
+      }
       if(g.activity==='drinking') c.resident.needs.hunger=clamp(c.resident.needs.hunger-.15)
       return
     }
@@ -549,17 +556,21 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
       if(m.sitting && !m.jump) Object.assign(c,seatOf(m.sitting,c))
       if(m.jump) m.jump.end=m.jump.perch?seatOf(m.jump.perch,c):{...(nearestFree(m.jump.end)??m.jump.end),y:0}
     }
+    settleItems()
+    // Scratch marks belong to the post's old place.
+    const post=(l:Placement[])=>JSON.stringify(l.find(p=>p.id==='scratch-post'))
+    if(post(before)!==post(layout)) marks.length=0
+    sim.version++
+    return null
+  }
+  /** Toys, their homes, the treat dish and fallen props never rest inside furniture. */
+  function settleItems() {
     for(const t of toys){
       if(!t.holder) Object.assign(t,nearestFree(t)??{})
       t.home=nearestFree(t.home)??t.home
     }
     if(treat.active) Object.assign(treat,nearestFree(treat)??{})
     for(const p of props) if(p.state!=='shelf') Object.assign(p,nearestFree(p)??{})
-    // Scratch marks belong to the post's old place.
-    const post=(l:Placement[])=>JSON.stringify(l.find(p=>p.id==='scratch-post'))
-    if(post(before)!==post(layout)) marks.length=0
-    sim.version++
-    return null
   }
   /** After rearranging, every cat drops what it was doing and chooses afresh; jumps finish first. */
   function replan() {
