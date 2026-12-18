@@ -1,6 +1,6 @@
 import { BOX_INSIDE, distance, FLAP, HIDE_SPOT, isWalkable, LITTER_SPOT, PERCHES, POST_SPOT, route, WATER_SPOT, WINDOW_SPOT, type Perch, type Point } from './layout'
 import { createEnvironment, type EnvSettings } from './environment'
-import { addMoment, adjustAffinity, createResident, favorites, PLUSH_IDS, type Resident } from './residents'
+import { addMoment, adjustAffinity, createResident, favorites, PLUSH_IDS, slug, type Resident } from './residents'
 
 export type Activity='walking'|'running'|'resting'|'grooming'|'perching'|'jumping'|'petting'|'eating'|'playing'
   |'socializing'|'staring'|'swatting'|'chasing'|'carrying'|'tugging'
@@ -490,7 +490,7 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
     let r=id?residents.find(r=>r.id===id):undefined
     if(id && !r) return
     if(!r){
-      r=createResident(seed+residents.length*7919,residents.length+5,new Set(residents.map(r=>r.id)))
+      r=createResident(seed+residents.length*7919,residents.length+5,new Set(residents.flatMap(r=>[r.id,slug(r.name)])))  // names in use count too
       residents.push(r)
     }
     const cat=spawn(r,{...FLAP},'walking',undefined,0)
@@ -520,7 +520,9 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
   /** Names are unique across residents, ignoring case and outer spaces. */
   function rename(id:string,name:string):boolean {
     const r=residents.find(r=>r.id===id), key=name.trim().toLowerCase()
-    if(!r || residents.some(o=>o!==r && o.name.trim().toLowerCase()===key)) return false
+    if(!r) return false
+    // Keeping its own name always works, even if an old save holds a duplicate.
+    if(r.name.trim().toLowerCase()!==key && residents.some(o=>o!==r && o.name.trim().toLowerCase()===key)) return false
     name=name.trim(); r.name=name
     const c=cats.find(c=>c.id===id); if(c) c.name=name
     sim.version++

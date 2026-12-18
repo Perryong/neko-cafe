@@ -24,7 +24,7 @@ const COLLARS = ['#c9773a','#4f7f74','#b0505a','#3f5d8a','#d8a93b']
 
 /** IDs are slugs, so they are safe inside markup attributes and selectors. */
 export const ID_PATTERN = /^[a-z0-9-]{1,64}$/
-const slug = (name: string) => name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'cat'
+export const slug = (name: string) => name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'cat'
 
 export function createResident(seed: number, index: number, taken: Set<string>): Resident {
   let state = (seed * 2654435761 + index * 40503) >>> 0

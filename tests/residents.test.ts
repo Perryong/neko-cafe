@@ -97,3 +97,13 @@ test('rename refuses a name another cat has', () => {
   expect(sim.rename(miso.id, 'MISO')).toBe(true)
   expect(miso.name).toBe('MISO')
 })
+
+test('a new cat never takes a name already in use', () => {
+  const sim = createSimulation(7301, 5)
+  expect(sim.rename(sim.residents[0].id, 'Ginger Snap')).toBe(true)
+  sim.admit()
+  const names = sim.residents.map(r => r.name.toLowerCase())
+  expect(new Set(names).size).toBe(names.length)
+  // Keeping its own name (an appearance-only edit) always saves.
+  expect(sim.rename(sim.residents[0].id, 'Ginger Snap')).toBe(true)
+})
