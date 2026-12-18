@@ -15,7 +15,7 @@ export interface Cat extends Point {
 }
 type Target=Point & {run?:boolean}
 type Choice='rest'|'groom'|'explore'|'perch'|'play'|'eat'|'social'|'sunbathe'|'watch'|'zoomies'|'scratch'|'box'|'litter'|'drink'
-interface Command { action:Action; point?:Target }
+interface Command { action:Action; point?:Target; player?:boolean }
 interface Jump { start:Point & {y:number}; end:Point & {y:number}; duration:number; perch?:Perch }
 interface Mind {
   path:Point[]; timer:number; target?:Perch; sitting?:Perch; jump?:Jump; deferred?:Command
@@ -372,7 +372,8 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
   function hideFromThunder() {
     for(const c of cats){
       const m=mind(c)
-      if(m.jump||m.meet||m.tug) continue
+      // The box is already a hiding place.
+      if(m.jump||m.meet||m.tug||c.activity==='boxed') continue
       if(m.commandedAt!==undefined && sim.time-m.commandedAt<COMMAND_GRACE) continue
       if(random()>=.35+.4*(1-c.resident.temperament.social)) continue
       if(m.sitting){pose(c,'hiding',6);continue}
@@ -430,7 +431,8 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
           if(j.perch?.capacity===2) pose(c,'kneading',2)
           else pose(c,j.perch?'perching':'resting',j.perch?6+random()*7:2)
           const pending=m.deferred; m.deferred=undefined
-          if(pending) apply(c,pending.action,pending.point)
+          // A player's queued command starts now, so its thunder grace starts now too.
+          if(pending && apply(c,pending.action,pending.point) && pending.player) m.commandedAt=sim.time
         }
         continue
       }
@@ -469,7 +471,9 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
   function command(id:string,action:Action,point?:Target) {
     const c=cats.find(cat=>cat.id===id)
     if(!c||!apply(c,action,point)) return false
-    mind(c).commandedAt=sim.time
+    const m=mind(c)
+    m.commandedAt=sim.time
+    if(m.deferred) m.deferred.player=true
     return true
   }
   function step(dt:number) {
@@ -501,7 +505,6 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
     const m=mind(c)
     if(m.meet) cancelMeet(m.meet)
     if(m.sitting) finishPerch(c,m)
-    release(c,m)
     for(const t of toys) if(t.holder===c.id) Object.assign(t,{holder:undefined,x:c.x,z:c.z})
     release(c,m); unreserve(m.sitting,c); unreserve(m.jump?.perch,c)
     cats.splice(cats.indexOf(c),1); minds.delete(id)
