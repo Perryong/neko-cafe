@@ -1,5 +1,5 @@
 import {execSync} from 'node:child_process';
-import {readdirSync, statSync} from 'node:fs';
+import {readFileSync, readdirSync, statSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {expect, test} from '@playwright/test';
@@ -25,4 +25,11 @@ test('offline file plays with network blocked', async ({context, page}) => {
   await page.getByRole('button', {name: 'Pet'}).click();
   await expect(page.locator('#feedback')).toContainText('leans into your hand');
   expect(failed).toEqual([]);
+});
+
+test('inlined code opens no html comments', () => {
+  const html = readFileSync(file, 'utf8');
+  // The file starts with one comment holding the license notices; nothing after it may open another.
+  const body = html.slice(html.indexOf('-->') + 3);
+  expect(body).not.toContain('<!--');
 });

@@ -1,4 +1,4 @@
-import {existsSync, readFileSync} from 'node:fs';
+import {readFileSync, statSync} from 'node:fs';
 import {extname, join, resolve} from 'node:path';
 import {expect, test} from '@playwright/test';
 
@@ -22,7 +22,7 @@ test('the café plays from a sub-path and offers the offline copy', async ({cont
   await context.route('**/*', route => {
     const url = new URL(route.request().url());
     const path = url.pathname.startsWith('/neko-cafe/') && join(dist, decodeURIComponent(url.pathname.slice('/neko-cafe/'.length)) || 'index.html');
-    if (url.host === 'pages.test' && path && existsSync(path))
+    if (url.host === 'pages.test' && path && statSync(path, {throwIfNoEntry: false})?.isFile())
       return route.fulfill({body: readFileSync(path), contentType: types[extname(path)] ?? 'application/octet-stream'});
     missing.push(url.href);
     return route.fulfill({status: 404, body: ''});

@@ -7,8 +7,9 @@ let html = readFileSync(join(from, 'index.html'), 'utf8')
 const read = path => readFileSync(join(from, path.replace(/^\.?\//, '')), 'utf8')
 
 html = html.replace(/<script type="module" crossorigin src="([^"]+)"><\/script>/g, (_, src) =>
-  // A literal "</script" inside the bundle would end the inline element early.
-  `<script type="module">${read(src).replaceAll('</script', '<\\/script')}</script>`)
+  // A literal "</script" would end the inline element early, and "<!--" can switch the parser into
+  // an escaped state; both only occur inside strings, where the backslash is harmless.
+  `<script type="module">${read(src).replaceAll('</script', '<\\/script').replaceAll('<!--', '<\\!--')}</script>`)
 html = html.replace(/<link rel="stylesheet" crossorigin href="([^"]+)">/g, (_, href) =>
   `<style>${read(href).replaceAll('</style', '<\\/style')}</style>`)
 

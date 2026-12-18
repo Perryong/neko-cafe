@@ -97,3 +97,43 @@ test('mute icon shows the muted state', async ({page}) => {
   await page.getByRole('button', {name: 'Unmute'}).click();
   await expect(page.locator('#mute svg.lucide-volume-2')).toHaveCount(1);
 });
+
+test('accelerated day keeps its hour across a reload', async ({page}) => {
+  await page.getByRole('button', {name: 'Room'}).click();
+  await room(page).getByLabel('Manual').check();
+  await room(page).getByLabel('Hour').fill('8');
+  await room(page).getByLabel('Accelerated day').check();
+  await room(page).getByRole('button', {name: 'Close'}).click();
+  await expect.poll(() => env(page).then(e => e.hour), {timeout: 10_000}).toBeGreaterThan(8.1);
+  await page.reload();
+  const after = await env(page);
+  expect(after.time).toBe('accelerated');
+  expect(after.hour).toBeGreaterThan(8.1);
+});
+
+test('dragging the hour saves once', async ({page}) => {
+  await page.getByRole('button', {name: 'Room'}).click();
+  await room(page).getByLabel('Manual').check();
+  await page.evaluate(() => {
+    const w = window as any; w.saves = 0;
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k: string, v: string) { if (k === 'neko-cafe/save') w.saves++; return set.call(this, k, v); };
+  });
+  await room(page).getByLabel('Hour').evaluate((el: HTMLInputElement) => {
+    for (const v of ['9', '10', '11', '12', '13']) { el.value = v; el.dispatchEvent(new Event('input', {bubbles: true})); }
+  });
+  expect(await page.evaluate(() => (window as any).saves)).toBe(0);
+  expect((await env(page)).hour).toBe(13);
+  await room(page).getByLabel('Hour').evaluate((el: HTMLInputElement) => el.dispatchEvent(new Event('change', {bubbles: true})));
+  expect(await page.evaluate(() => (window as any).saves)).toBe(1);
+});
+
+test('a first click while paused starts sound on resume', async ({page}) => {
+  await page.evaluate(() => Object.assign((window as any).neko.sim.env, {time: 'manual', hour: 12, weather: 'stormy'}));
+  await page.keyboard.press('Space');
+  await expect(page.getByRole('button', {name: 'Resume'})).toBeVisible();
+  // The Space press is itself the first gesture: sound may be set up, but stays silent while paused.
+  expect(await sound(page)).not.toBe('running');
+  await page.getByRole('button', {name: 'Resume'}).click();
+  await expect.poll(() => sound(page)).toBe('running');
+});

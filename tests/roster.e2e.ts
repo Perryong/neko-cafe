@@ -73,6 +73,15 @@ test('rename trims and rejects blank', async ({page}) => {
   await expect(page.locator('#name')).toHaveText('Pudding');
 });
 
+test('rename refuses a name another cat has', async ({page}) => {
+  await openResidents(page);
+  await row(page, 'sesame').getByRole('button', {name: 'Edit'}).click();
+  await dialog(page).getByLabel('Name').fill('miso');
+  await dialog(page).getByRole('button', {name: 'Save'}).click();
+  await expect(dialog(page)).toContainText('Another cat is already called Miso.');
+  await expect(row(page, 'sesame')).toContainText('Sesame');
+});
+
 test('last cat stays; followed cat leaving returns to overview', async ({page}) => {
   await page.getByRole('option', {name: 'Miso'}).click();
   await page.getByRole('button', {name: 'Follow'}).click();
@@ -105,4 +114,12 @@ test('toys and tidy are reachable', async ({page}) => {
   await page.getByRole('button', {name: 'Lure'}).click();
   await page.getByRole('button', {name: 'Tidy'}).click();
   await expect(page.getByRole('status')).toContainText('tid');
+});
+
+test('cats that leave free their graphics memory', async ({page}) => {
+  const textures = () => page.evaluate(() => (window as any).neko.stage.memory().textures);
+  await page.waitForTimeout(300);
+  const before = await textures();
+  await page.evaluate(() => { const n = (window as any).neko; for (const id of ['miso', 'sesame', 'mochi']) n.sim.leave(id); });
+  await expect.poll(textures).toBe(before - 3);
 });

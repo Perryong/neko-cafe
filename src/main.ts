@@ -124,7 +124,8 @@ function persist() {
   savedVersion = sim.version; lastSave = performance.now();
   const ok = writeSave(storage, {
     version: 1, active: sim.cats.map(c => c.id), residents: sim.residents,
-    settings: {...settings, speed, reduced: reduced.checked}, world: {torn: [...sim.torn]},
+    // An accelerated day saves where its clock has got to, so a reload carries on from there.
+    settings: {...settings, hour: settings.time === 'accelerated' ? sim.env.hour : settings.hour, speed, reduced: reduced.checked}, world: {torn: [...sim.torn]},
   });
   if (!ok) warn(unavailable, false);
 }
@@ -301,8 +302,12 @@ function showEditor(r: Resident) {
     e.preventDefault();
     const name = field('name').value.trim();
     if (!name) { form.querySelector('.error')!.textContent = "Name can't be empty."; return; }
+    if (!sim.rename(r.id, name)) {
+      const other = sim.residents.find(o => o !== r && o.name.toLowerCase() === name.toLowerCase());
+      form.querySelector('.error')!.textContent = `Another cat is already called ${other?.name ?? name}.`;
+      return;
+    }
     Object.assign(r.appearance, draft);
-    sim.rename(r.id, name);
     detail.innerHTML = '';
     rosterChanged();
   });
@@ -385,10 +390,11 @@ function applyRoom() {
   if (time === 'manual') sim.env.hour = Number(hour.value);
   sim.quiet = quiet.checked;
   Object.assign(settings, {time, hour: sim.env.hour, weather: sim.env.weather, lights: lights.checked, quiet: quiet.checked});
-  syncRoom(); persist();
+  syncRoom();
 }
+// Input applies live (the Hour slider while dragging); change marks the end of an edit and saves.
 roomDialog.addEventListener('input', applyRoom);
-roomDialog.addEventListener('change', applyRoom);
+roomDialog.addEventListener('change', () => { applyRoom(); persist(); });
 $('#room-open').addEventListener('click', () => { syncRoom(); roomDialog.showModal(); });
 $('#room-close').addEventListener('click', () => roomDialog.close());
 const mute = $<HTMLButtonElement>('#mute');

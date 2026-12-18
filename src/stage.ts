@@ -47,13 +47,15 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
   const room=createRoom();scene.add(room);
   // Meshes follow the population by cat ID; an appearance edit rebuilds that cat.
   const meshes=new Map<string,{group:THREE.Group;look:string}>();
+  // Geometry and materials are shared across cats; only the skeleton's bone texture is per cat.
+  const drop=(g:THREE.Group)=>{scene.remove(g);g.traverse(o=>{if(o instanceof THREE.SkinnedMesh) o.skeleton.dispose();});};
   function syncCats(){
     const live=new Set(sim.cats.map(c=>c.id));
-    for(const [id,m] of meshes) if(!live.has(id)){scene.remove(m.group);meshes.delete(id);}
+    for(const [id,m] of meshes) if(!live.has(id)){drop(m.group);meshes.delete(id);}
     for(const c of sim.cats){
       const look=JSON.stringify(c.resident.appearance), had=meshes.get(c.id);
       if(had?.look===look) continue;
-      if(had) scene.remove(had.group);
+      if(had) drop(had.group);
       const group=createCat(c.resident.appearance);
       group.userData.catId=c.id;scene.add(group);meshes.set(c.id,{group,look});
     }
@@ -223,6 +225,7 @@ export function createStage(host:HTMLElement, sim:Simulation, hooks:Hooks) {
     toScreen(x:number,z:number){const v=new THREE.Vector3(x,0,z).project(camera);return {x:v.x/2+.5,y:.5-v.y/2};},
     visible(){return sim.cats.filter(c=>{const v=new THREE.Vector3(c.x,c.y+.4,c.z).project(camera);return Math.abs(v.x)<=1&&Math.abs(v.y)<=1;}).length;},
     look:()=>world.look(),
+    memory:()=>({...renderer.info.memory}),
     stats(){return {cats:meshes.size,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};}
   };
 }

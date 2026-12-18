@@ -1,6 +1,6 @@
 import { BOX_INSIDE, distance, FLAP, HIDE_SPOT, isWalkable, LITTER_SPOT, PERCHES, POST_SPOT, route, WATER_SPOT, WINDOW_SPOT, type Perch, type Point } from './layout'
 import { createEnvironment, type EnvSettings } from './environment'
-import { addMoment, adjustAffinity, createResident, favorites, type Resident } from './residents'
+import { addMoment, adjustAffinity, createResident, favorites, PLUSH_IDS, slug, type Resident } from './residents'
 
 export type Activity='walking'|'running'|'resting'|'grooming'|'perching'|'jumping'|'petting'|'eating'|'playing'
   |'socializing'|'staring'|'swatting'|'chasing'|'carrying'|'tugging'
@@ -15,7 +15,7 @@ export interface Cat extends Point {
 }
 type Target=Point & {run?:boolean}
 type Choice='rest'|'groom'|'explore'|'perch'|'play'|'eat'|'social'|'sunbathe'|'watch'|'zoomies'|'scratch'|'box'|'litter'|'drink'
-interface Command { action:Action; point?:Target }
+interface Command { action:Action; point?:Target; player?:boolean }
 interface Jump { start:Point & {y:number}; end:Point & {y:number}; duration:number; perch?:Perch }
 interface Mind {
   path:Point[]; timer:number; target?:Perch; sitting?:Perch; jump?:Jump; deferred?:Command
@@ -50,7 +50,7 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
   const seats=new Map<string,number>()
   const toy=(id:string,kind:Toy['kind'],x:number,z:number,active:boolean):Toy=>({id,kind,x,z,vx:0,vz:0,active,home:{x,z}})
   const ball=toy('ball','ball',1.64,1.78,false)
-  const toys=[ball,toy('fish','plush',-2.6,3.4,true),toy('mouse','plush',4.3,2.8,true),toy('lure','lure',0,3.6,false)]
+  const toys=[ball,toy(PLUSH_IDS[0],'plush',-2.6,3.4,true),toy(PLUSH_IDS[1],'plush',4.3,2.8,true),toy('lure','lure',0,3.6,false)]
   const lure=toys[3]
   const torn:string[]=[]
   function tear(id:string) {
@@ -372,7 +372,8 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
   function hideFromThunder() {
     for(const c of cats){
       const m=mind(c)
-      if(m.jump||m.meet||m.tug) continue
+      // The box is already a hiding place.
+      if(m.jump||m.meet||m.tug||c.activity==='boxed') continue
       if(m.commandedAt!==undefined && sim.time-m.commandedAt<COMMAND_GRACE) continue
       if(random()>=.35+.4*(1-c.resident.temperament.social)) continue
       if(m.sitting){pose(c,'hiding',6);continue}
@@ -430,7 +431,8 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
           if(j.perch?.capacity===2) pose(c,'kneading',2)
           else pose(c,j.perch?'perching':'resting',j.perch?6+random()*7:2)
           const pending=m.deferred; m.deferred=undefined
-          if(pending) apply(c,pending.action,pending.point)
+          // A player's queued command starts now, so its thunder grace starts now too.
+          if(pending && apply(c,pending.action,pending.point) && pending.player) m.commandedAt=sim.time
         }
         continue
       }
@@ -469,7 +471,9 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
   function command(id:string,action:Action,point?:Target) {
     const c=cats.find(cat=>cat.id===id)
     if(!c||!apply(c,action,point)) return false
-    mind(c).commandedAt=sim.time
+    const m=mind(c)
+    m.commandedAt=sim.time
+    if(m.deferred) m.deferred.player=true
     return true
   }
   function step(dt:number) {
@@ -486,7 +490,7 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
     let r=id?residents.find(r=>r.id===id):undefined
     if(id && !r) return
     if(!r){
-      r=createResident(seed+residents.length*7919,residents.length+5,new Set(residents.map(r=>r.id)))
+      r=createResident(seed+residents.length*7919,residents.length+5,new Set(residents.flatMap(r=>[r.id,slug(r.name)])))  // names in use count too
       residents.push(r)
     }
     const cat=spawn(r,{...FLAP},'walking',undefined,0)
@@ -501,7 +505,6 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
     const m=mind(c)
     if(m.meet) cancelMeet(m.meet)
     if(m.sitting) finishPerch(c,m)
-    release(c,m)
     for(const t of toys) if(t.holder===c.id) Object.assign(t,{holder:undefined,x:c.x,z:c.z})
     release(c,m); unreserve(m.sitting,c); unreserve(m.jump?.perch,c)
     cats.splice(cats.indexOf(c),1); minds.delete(id)
@@ -514,12 +517,16 @@ export function createSimulation(seed=7301, population:Population=5, envSettings
     residents.splice(0,residents.length,...order)
     sortCats(); sim.version++
   }
-  function rename(id:string,name:string) {
-    const r=residents.find(r=>r.id===id)
-    if(!r) return
-    r.name=name
+  /** Names are unique across residents, ignoring case and outer spaces. */
+  function rename(id:string,name:string):boolean {
+    const r=residents.find(r=>r.id===id), key=name.trim().toLowerCase()
+    if(!r) return false
+    // Keeping its own name always works, even if an old save holds a duplicate.
+    if(r.name.trim().toLowerCase()!==key && residents.some(o=>o!==r && o.name.trim().toLowerCase()===key)) return false
+    name=name.trim(); r.name=name
     const c=cats.find(c=>c.id===id); if(c) c.name=name
     sim.version++
+    return true
   }
   function note(c:Cat,text:string) {addMoment(c.resident,sim.time,text); sim.version++}
   /** A rest of 4 s or more on a perch counts toward a favorite spot. */

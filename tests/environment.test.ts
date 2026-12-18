@@ -109,3 +109,37 @@ test('thunder leaves a just-commanded cat alone', () => {
   for (let i = 0; i < 6; i++) { sim.env.strike(); sim.step(.1) }
   expect(watch(sim, 15, () => cat.activity === 'hiding')).toBe(true)
 })
+
+test('thunder leaves a boxed cat in the box', () => {
+  // Same need cycling as the room-objects test, which reliably sends a cat to the box.
+  const sim = createSimulation(6, 5)
+  let found = false
+  for (let i = 0; i < 6000 && !found; i++) {
+    if (i % 600 === 0) sim.cats.forEach((c, k) => Object.assign(c.resident.needs,
+      { hunger: (k * .21 + i / 6000) % 1, fatigue: (k * .37 + .3) % 1, curiosity: (k * .53 + .5) % 1 }))
+    sim.step(.1)
+    found = sim.cats.some(c => c.activity === 'boxed')
+  }
+  expect(found).toBe(true)
+  for (const c of sim.cats) c.resident.temperament.social = 0
+  const boxed = sim.cats.find(c => c.activity === 'boxed')!, at = { x: boxed.x, z: boxed.z }
+  sim.env.weather = 'stormy'
+  for (let i = 0; i < 6; i++) { sim.env.strike(); sim.step(.05) }
+  expect(boxed.activity).toBe('boxed')
+  expect(distance(boxed, at)).toBeLessThan(.01)
+})
+
+test('a command queued in a jump gets its full grace', () => {
+  const sim = createSimulation(3, 5, { time: 'manual', hour: 12, weather: 'stormy' })
+  for (const c of sim.cats) c.resident.temperament.social = 0
+  for (let i = 0; i < 20; i++) sim.step(.1)
+  const cat = sim.cats[0]
+  expect(sim.command(cat.id, 'jump')).toBe(true)
+  sim.step(.05)
+  expect(sim.command(cat.id, 'move', { x: cat.x + 1.2, z: cat.z })).toBe(true)
+  for (let i = 0; i < 102; i++) sim.step(.1) // 10.2 s after the command, inside the grace of the replayed walk
+  for (let i = 0; i < 6; i++) { sim.env.strike(); sim.step(.05) }
+  let hid = false
+  for (let i = 0; i < 20; i++) { sim.step(.1); if (cat.activity === 'hiding' || cat.activity === 'running') hid = true }
+  expect(hid).toBe(false)
+})
